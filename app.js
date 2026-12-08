@@ -8,7 +8,7 @@ const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>
 const norm=s=>String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').trim();
 const isTok=x=>x.charAt(0)==='@';
 const DAYS_N={week:7,month:28};
-const SLOTS=['Desayuno','Comida','Cena'];
+const SLOTS=['Comida','Cena'];
 
 // ---------- Estado ----------
 const S={
@@ -114,7 +114,7 @@ function savePantry(){
 }
 
 // ---------- Planificador ----------
-const planDays=kind=>{const p=S.plans[kind];return p&&p.plan&&Array.isArray(p.plan.days)?p.plan.days.map(d=>d.map(n=>{const i=byName(n);return i<0?null:i;})):null;};
+const planDays=kind=>{const p=S.plans[kind];return p&&p.plan&&Array.isArray(p.plan.days)?p.plan.days.map(d=>(d.length===3?d.slice(1):d).map(n=>{const i=byName(n);return i<0?null:i;})):null;};
 function pool(type){
   const base=R.map((r,i)=>i).filter(i=>R[i].m===type&&pass(R[i]));
   const need=type==='d'?3:6;
@@ -141,12 +141,12 @@ async function generate(kind){
   const n=DAYS_N[kind],used={},days=[];
   for(let d=0;d<n;d++){
     const row=[];
-    for(let s=0;s<3;s++){
+    for(let s=0;s<2;s++){
       const avoid=[];
       if(row.length&&row[row.length-1]!=null)avoid.push(row[row.length-1]);
       if(d>0&&days[d-1][s]!=null)avoid.push(days[d-1][s]);
       if(d>1&&days[d-2][s]!=null)avoid.push(days[d-2][s]);
-      const i=pick(s?'c':'d',used,avoid);
+      const i=pick('c',used,avoid);
       if(i!=null)used[i]=(used[i]||0)+1;
       row.push(i);
     }
@@ -161,8 +161,8 @@ async function reroll(kind,d,s){
   days.forEach((row,di)=>row.forEach((i,si)=>{if(i!=null&&!(di===d&&si===s))used[i]=(used[i]||0)+1;}));
   const avoid=[days[d][s]];
   if(s>0)avoid.push(days[d][s-1]);
-  if(s<2)avoid.push(days[d][s+1]);
-  days[d][s]=pick(s?'c':'d',used,avoid);
+  if(s<1)avoid.push(days[d][s+1]);
+  days[d][s]=pick('c',used,avoid);
   const p=S.plans[kind];
   const {error}=await sb.from('meal_plans').update({plan:{days:days.map(r=>r.map(i=>i==null?'':R[i].n))},updated_at:new Date().toISOString()}).eq('id',p.id);
   if(error)toast('Error: '+error.message);
@@ -347,7 +347,7 @@ function renderPlan(){
   let h='<div class="row"><div class="seg" role="group"><button aria-pressed="'+(kind==='week')+'" data-act="pk" data-v="week">Semana</button><button aria-pressed="'+(kind==='month')+'" data-act="pk" data-v="month">Mes (4 semanas)</button></div></div>'+filtersHTML();
   h+='<div class="row" style="margin:12px 0"><button class="btn main" data-act="gen">'+(days?'🔄 Generar otro':'✨ Generar '+(kind==='week'?'la semana':'el mes'))+'</button>'+
      (days?'<button class="btn" data-act="copyplan">📋 Copiar</button><button class="btn" data-act="gotoshop">🛒 Lista de la compra</button>':'')+'</div><div id="copybox"></div>';
-  if(!days){h+='<div class="empty">Pulsa el botón y preparo desayuno, comida y cena para '+(kind==='week'?'7':'28')+' días, compartido con tu hermana.</div>';$('s-plan').innerHTML=h;return;}
+  if(!days){h+='<div class="empty">Pulsa el botón y preparo comida y cena para '+(kind==='week'?'7':'28')+' días, compartido con tu hermana.</div>';$('s-plan').innerHTML=h;return;}
   const today=isoToday();
   days.forEach((row,d)=>{
     const date=addDays(p.start_date,d);
