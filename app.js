@@ -1,6 +1,7 @@
 import {createClient} from './supabase.js';
 import {GORDER,GROUPS,ILIST,TT,TN,R,macrosOf,ALG_LABELS,allergensOf,TYPE_LABELS,typeOf,isCheap,seasonOf,tupperOk} from './recipes.js';
 import {SUPABASE_URL,SUPABASE_KEY,VAPID_PUBLIC} from './config.js';
+import {suggestGoals,avgReadings,tapeIndices} from './body.js';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,autoRefreshToken:true}});
 const $=id=>document.getElementById(id);
@@ -20,7 +21,7 @@ const S={
   serv:1,q:'',sheet:null,
   log:[],mdate:null,muser:null,mserv:1,madd:false,
   favs:[],crecipes:[],ed:null,
-  cooked:[],modal:null,swap:null,
+  cooked:[],leftovers:[],body:[],badd:false,leftadd:false,modal:null,swap:null,
   push:{supported:false,on:false,hour:19},
   screen:'loading',authMode:'in',authErr:'',busy:false
 };
@@ -46,8 +47,10 @@ function parseLine(t){
 }
 function buildRecipes(){
   R.length=BASE_COUNT;
+  BASE.forEach((r,i)=>R[i]=structuredClone(r));
   S.crecipes.forEach(row=>{
     const d=row.data||{},pr=Math.max(0,Math.round(+d.pr)||0),kc=Math.max(0,Math.round(+d.kc)||0);
+    if(d.base){const ix=R.slice(0,BASE_COUNT).findIndex(x=>x.n===d.base);if(ix<0)return;const target=R[ix];target.e=d.e||target.e;target.t=Math.max(1,Math.round(+d.t)||20);target.req=(d.req||[]).filter(x=>typeof x==='string'&&(IM[x]||isTok(x)));target.q=(d.q||[]).filter(Boolean).map(parseLine);target.s=(d.s||[]).filter(Boolean);target.kc=kc;target.pr=pr;target.mac={kcal:kc,protein:pr,carbs:Math.max(0,Math.round(+d.carbs)||0),fat:Math.max(0,Math.round(+d.fat)||0)};target.k=d.k||'';target.p=pr>=25?1:0;target.edited=true;target.rid=row.id;return;}
     R.push({n:row.name,e:d.e||'🍽️',t:Math.max(1,Math.round(+d.t)||20),m:'c',req:(d.req||[]).filter(x=>typeof x==='string'&&(IM[x]||isTok(x))),opt:[],
       q:(d.q||[]).filter(Boolean).map(parseLine),s:(d.s||[]).filter(Boolean),kc,pr,k:d.k||'',p:pr>=25?1:0,
       mac:{kcal:kc,protein:pr,carbs:Math.max(0,Math.round(+d.carbs)||0),fat:Math.max(0,Math.round(+d.fat)||0)},custom:true,rid:row.id});
@@ -65,6 +68,18 @@ const algHit=r=>{const a=allergensOf(r),h=hhAllergens();return {has:a.has.filter
 const pass=r=>(!S.f.tm||r.t<=S.f.tm)&&(!S.f.p||r.p)&&(!S.f.s||!fresh(r))&&(!S.f.f||isFav(r.n))&&(!S.f.b||isCheap(r))&&(!S.f.sea||seasonOf(r,new Date().getMonth()+1)!=='out')&&(!S.f.tup||tupperOk(r))&&(!S.f.ty.length||S.f.ty.includes(typeOf(r)))&&!algHit(r).has.length;
 const byName=n=>R.findIndex(r=>r.n===n);
 const BASE_COUNT=R.length;
+const IDX_N={bmi:['IMC',''],whtr:['Cintura/altura',''],whr:['Cintura/cadera',''],waistRisk:['Cintura (OMS)',' cm'],navyFat:['% grasa (Marina EE. UU.)',' %'],rfm:['% grasa (RFM)',' %']};
+const idxHTML=idx=>Object.entries(idx).filter(([k,v])=>IDX_N[k]&&v&&v.value!=null&&Number.isFinite(+v.value)).map(([k,v])=>'<p style="margin:4px 0"><span class="tag '+(v.level==='warn'?'warn':'ok')+'">'+IDX_N[k][0]+': '+String(v.value).replace('.',',')+IDX_N[k][1]+(v.label?' · '+esc(v.label):'')+'</span></p>').join('');
+const BASE=structuredClone(R.slice(0,BASE_COUNT));
+const GUIDE={general:['Mide a la misma hora, mejor por la mañana en ayunas y tras ir al baño.','Ropa mínima; de pie, relajado, pies juntos y peso repartido.','Usa una cinta inextensible, horizontal o perpendicular al segmento, ajustada sin comprimir.','Lee a la altura de los ojos; toma cada medida dos veces y una tercera si difieren más de 1 cm.','Que mida siempre la misma persona; mide el lado derecho.'],sites:[
+ ['Cuello','Justo por debajo de la nuez (prominencia laríngea), cinta perpendicular al cuello; cabeza recta mirando al frente, hombros relajados.','neck_cm',20,70],
+ ['Cintura','Punto medio entre el borde inferior de la última costilla y la parte alta de la cresta ilíaca; al final de una espiración normal, abdomen relajado.','waist_cm',40,200],
+ ['Cadera','A la altura de la máxima protuberancia de los glúteos, vista de lado; pies juntos, cinta horizontal.','hip_cm',50,200],
+ ['Brazo relajado','Punto medio entre el acromion y el olécranon, con el brazo colgando relajado.','arm_cm',15,70],
+ ['Brazo contraído','Brazo levantado al frente, codo flexionado a 90º y bíceps contraído al máximo; perímetro máximo.','arm_flexed_cm',15,75],
+ ['Muslo medio','Punto medio entre el pliegue inguinal y el borde superior de la rótula, de pie con el peso repartido.','thigh_cm',25,100],
+ ['Pantorrilla','Perímetro máximo de la pantorrilla, de pie con el peso repartido.','calf_cm',20,70]
+]};
 
 function toast(t){const e=$('toast');e.textContent=t;e.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>e.hidden=true,2600);}
 function localLocal(){try{localStorage.setItem('qch2',JSON.stringify({mom:S.mom,f:S.f}));}catch(_){}}
@@ -75,6 +90,10 @@ const isoToday=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMo
 const addDays=(iso,n)=>{const d=new Date(iso+'T12:00:00');d.setDate(d.getDate()+n);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');};
 const diffDays=(a,b)=>Math.round((new Date(b+'T12:00:00')-new Date(a+'T12:00:00'))/86400000);
 const dayLabel=iso=>new Date(iso+'T12:00:00').toLocaleDateString('es-ES',{weekday:'long',day:'numeric',month:'short'});
+const leftActive=()=>S.leftovers.filter(x=>x.expires_on>=isoToday());
+async function addLeftover(recipe,servings,place){const {data,error}=await sb.from('leftovers').insert({household_id:S.hh.id,recipe,servings,place,cooked_on:isoToday(),expires_on:addDays(isoToday(),place==='nevera'?3:90),created_by:S.user.id}).select().single();if(error){toast('No se pudieron guardar las sobras: '+error.message);return null;}S.leftovers.push(data);S.leftovers.sort((a,b)=>a.expires_on.localeCompare(b.expires_on));return data;}
+async function useLeftover(id,amount){const x=S.leftovers.find(l=>l.id===id);if(!x)return;const n=+x.servings-amount;const res=n<=0?await sb.from('leftovers').delete().eq('id',id):await sb.from('leftovers').update({servings:n}).eq('id',id);if(res.error){toast('No se pudieron actualizar las sobras: '+res.error.message);return false;}if(n<=0)S.leftovers=S.leftovers.filter(l=>l.id!==id);else x.servings=n;return true;}
+function clearSlotLeft(meta,d,s){const key=d+','+s;delete meta.left[key];Object.entries(meta.left).forEach(([k,v])=>{if(v&&v.k==='extra'&&v.from===key)delete meta.left[k];});}
 
 // ---------- Sesión y hogar ----------
 async function boot(){
@@ -100,17 +119,20 @@ async function loadHousehold(){
 }
 async function loadAll(){
   const id=S.hh.id;
-  const [p,pl,mem,lg,cr,ck]=await Promise.all([
+  const [p,pl,mem,lg,cr,ck,lf,bd]=await Promise.all([
     sb.from('pantry').select('have,custom,favorites').eq('household_id',id).maybeSingle(),
     sb.from('meal_plans').select('*').eq('household_id',id).order('start_date',{ascending:false}),
     sb.from('household_members').select('user_id,display_name,kcal_goal,protein_goal').eq('household_id',id),
     sb.from('meal_log').select('*').eq('household_id',id).gte('day',addDays(isoToday(),-35)).order('created_at',{ascending:true}),
     sb.from('custom_recipes').select('*').eq('household_id',id).order('created_at',{ascending:true}),
-    sb.from('cooked_log').select('*').eq('household_id',id).order('created_at',{ascending:false}).limit(500)
+    sb.from('cooked_log').select('*').eq('household_id',id).order('created_at',{ascending:false}).limit(500),
+    sb.from('leftovers').select('*').eq('household_id',id).order('expires_on',{ascending:true}),
+    sb.from('body_metrics').select('*').eq('household_id',id).order('day',{ascending:false}).order('created_at',{ascending:false}).limit(500)
   ]);
   if(p.data){S.have=p.data.have||[];S.custom=p.data.custom||[];S.favs=p.data.favorites||[];}
   S.crecipes=cr.data||[];
   S.cooked=ck.data||[];
+  S.leftovers=lf.data||[];S.body=bd.data||[];
   rebuildIM();
   S.plans={week:null,month:null};
   (pl.data||[]).forEach(r=>{if(!S.plans[r.kind])S.plans[r.kind]=r;});
@@ -141,6 +163,8 @@ function subscribeRealtime(){
    .on('postgres_changes',{event:'*',schema:'public',table:'cooked_log',filter:'household_id=eq.'+id},async()=>{
       const {data}=await sb.from('cooked_log').select('*').eq('household_id',id).order('created_at',{ascending:false}).limit(500);
       S.cooked=data||[];render(true);})
+   .on('postgres_changes',{event:'*',schema:'public',table:'leftovers',filter:'household_id=eq.'+id},async()=>{const {data}=await sb.from('leftovers').select('*').eq('household_id',id).order('expires_on',{ascending:true});S.leftovers=data||[];render(true);})
+   .on('postgres_changes',{event:'*',schema:'public',table:'body_metrics',filter:'household_id=eq.'+id},async()=>{const {data}=await sb.from('body_metrics').select('*').eq('household_id',id).order('day',{ascending:false}).order('created_at',{ascending:false}).limit(500);S.body=data||[];render(true);})
    .subscribe();
 }
 document.addEventListener('visibilitychange',async()=>{if(!document.hidden&&S.hh&&S.screen==='main'){await loadAll();render(true);}});
@@ -173,9 +197,10 @@ async function saveCooked(name,rating){
 // ---------- Planificador ----------
 const planDays=kind=>{const p=S.plans[kind];return p&&p.plan&&Array.isArray(p.plan.days)?p.plan.days.map(d=>(d.length===3?d.slice(1):d).map(n=>{const i=byName(n);return i<0?null:i;})):null;};
 const defPeople=()=>Math.min(4,Math.max(1,S.members.length||2));
-const planMeta=kind=>{const p=S.plans[kind],pl=(p&&p.plan)||{};return {locks:new Set(Array.isArray(pl.locks)?pl.locks:[]),people:(pl.people&&typeof pl.people==='object')?Object.assign({},pl.people):{},cook:(pl.cook&&typeof pl.cook==='object')?Object.assign({},pl.cook):{}};};
+const planMeta=kind=>{const p=S.plans[kind],pl=(p&&p.plan)||{};return {locks:new Set(Array.isArray(pl.locks)?pl.locks:[]),people:(pl.people&&typeof pl.people==='object')?Object.assign({},pl.people):{},cook:(pl.cook&&typeof pl.cook==='object')?Object.assign({},pl.cook):{},left:(pl.left&&typeof pl.left==='object')?Object.assign({},pl.left):{}};};
 const peopleAt=(kind,d,s)=>{const v=+planMeta(kind).people[d+','+s];return v>=1&&v<=4?v:defPeople();};
-const planJSON=(days,meta)=>({days:days.map(r=>r.map(i=>i==null?'':R[i].n)),locks:[...meta.locks],people:meta.people,cook:meta.cook||{}});
+const servingsAt=(kind,d,s)=>{const m=planMeta(kind),key=d+','+s;return peopleAt(kind,d,s)+Object.entries(m.left).filter(([,v])=>v&&v.k==='extra'&&v.from===key).reduce((n,[k])=>{const [a,b]=k.split(',').map(Number);return n+peopleAt(kind,a,b);},0);};
+const planJSON=(days,meta)=>({days:days.map(r=>r.map(i=>i==null?'':R[i].n)),locks:[...meta.locks],people:meta.people,cook:meta.cook||{},left:meta.left||{}});
 function pool(type){
   const base=R.map((r,i)=>i).filter(i=>R[i].m===type&&pass(R[i]));
   const need=type==='d'?3:6;
@@ -193,7 +218,7 @@ function pick(type,used,avoid,recent){
 async function savePlan(kind,start,days,checked,meta){
   const id=S.hh.id;
   await sb.from('meal_plans').delete().eq('household_id',id).eq('kind',kind);
-  const row={household_id:id,kind,start_date:start,plan:planJSON(days,meta||{locks:new Set(),people:{},cook:{}}),checked:checked||[],created_by:S.user.id};
+  const row={household_id:id,kind,start_date:start,plan:planJSON(days,meta||{locks:new Set(),people:{},cook:{},left:{}}),checked:checked||[],created_by:S.user.id};
   const {data,error}=await sb.from('meal_plans').insert(row).select().single();
   if(error){toast('Error: '+error.message);return;}
   S.plans[kind]=data;
@@ -207,7 +232,7 @@ async function persistPlan(kind,days,meta){
 }
 async function generate(kind){
   const n=DAYS_N[kind],used={},days=[],start=isoToday();
-  const old=S.plans[kind],oldDays=planDays(kind),oldMeta=planMeta(kind),meta={locks:new Set(),people:{},cook:{}};
+  const old=S.plans[kind],oldDays=planDays(kind),oldMeta=planMeta(kind),meta={locks:new Set(),people:{},cook:{},left:{}};
   const pre={},base=new Set();
   const from=addDays(start,-21);
   S.cooked.filter(c=>c.day>=from).forEach(c=>{const i=byName(c.recipe);if(i>=0)base.add(i);});
@@ -217,9 +242,12 @@ async function generate(kind){
       const [od,os]=key.split(',').map(Number);
       const i=oldDays[od]&&oldDays[od][os];if(i==null)return;
       const nd=diffDays(start,addDays(old.start_date,od));
-      if(nd>=0&&nd<n){pre[nd+','+os]=i;meta.locks.add(nd+','+os);const pp=oldMeta.people[key];if(pp)meta.people[nd+','+os]=pp;const ck=oldMeta.cook[key];if(ck)meta.cook[nd+','+os]=ck;}
+      if(nd>=0&&nd<n){pre[nd+','+os]=i;meta.locks.add(nd+','+os);const pp=oldMeta.people[key];if(pp)meta.people[nd+','+os]=pp;const ck=oldMeta.cook[key];if(ck)meta.cook[nd+','+os]=ck;const l=oldMeta.left[key];if(l&&l.k==='sobra'&&S.leftovers.some(x=>x.id===l.id&&x.expires_on>=start))meta.left[nd+','+os]=l;}
     });
   }
+  const active=leftActive().filter(x=>x.place!=='congelador').sort((a,b)=>a.expires_on.localeCompare(b.expires_on));
+  let cursor=new Date().getHours()<16?0:1;
+  for(const lf of active){const ri=byName(lf.recipe);if(ri<0)continue;let count=Math.max(1,Math.floor(+lf.servings/defPeople()));for(let z=0;z<count;z++){let found=null;for(let ix=cursor;ix<n*2;ix++){const d=Math.floor(ix/2),s=ix%2;if(addDays(start,d)>lf.expires_on)break;if(pre[d+','+s]!=null)continue;found={d,s,ix};break;}if(!found)break;const {d,s,ix}=found,key=d+','+s;pre[key]=ri;meta.left[key]={k:'sobra',id:lf.id};cursor=ix+1;}}
   for(let d=0;d<n;d++){
     const row=[];
     for(let s=0;s<2;s++){
@@ -250,7 +278,7 @@ async function reroll(kind,d,s){
   const avoid=[days[d][s]];
   if(s>0)avoid.push(days[d][s-1]);
   if(s<1)avoid.push(days[d][s+1]);
-  days[d][s]=pick('c',used,avoid);
+  clearSlotLeft(meta,d,s);days[d][s]=pick('c',used,avoid);
   await persistPlan(kind,days,meta);render();
 }
 async function toggleLock(kind,d,s){
@@ -268,7 +296,7 @@ async function cyclePeople(kind,d,s){
 }
 async function setSlot(kind,d,s,i){
   const days=planDays(kind);if(!days)return;
-  days[d][s]=i;await persistPlan(kind,days,planMeta(kind));
+  const meta=planMeta(kind);clearSlotLeft(meta,d,s);days[d][s]=i;await persistPlan(kind,days,meta);
 }
 async function swapSlots(kind,a,b){
   const days=planDays(kind);if(!days)return;
@@ -278,6 +306,8 @@ async function swapSlots(kind,a,b){
   meta.locks.delete(ka);meta.locks.delete(kb);
   if(la)meta.locks.add(kb);
   if(lb)meta.locks.add(ka);
+  const laft=meta.left[ka],lbft=meta.left[kb];if(laft)meta.left[kb]=laft;else delete meta.left[kb];if(lbft)meta.left[ka]=lbft;else delete meta.left[ka];
+  Object.values(meta.left).forEach(v=>{if(v&&v.k==='extra'){if(v.from===ka)v.from=kb;else if(v.from===kb)v.from=ka;}});
   await persistPlan(kind,days,meta);
 }
 async function setCook(kind,d,s,uid){
@@ -308,8 +338,8 @@ function syncShopSummary(){
   },1500);
 }
 function shopping(kind){
-  const cnt={},days=planDays(kind);if(!days)return cnt;
-  days.forEach(row=>row.forEach(i=>{if(i==null)return;R[i].req.forEach(x=>{if(!has(x))cnt[x]=(cnt[x]||0)+1;});}));
+  const cnt={},days=planDays(kind),left=planMeta(kind).left;if(!days)return cnt;
+  days.forEach((row,d)=>row.forEach((i,s)=>{if(i==null||left[d+','+s])return;R[i].req.forEach(x=>{if(!has(x))cnt[x]=(cnt[x]||0)+1;});}));
   return cnt;
 }
 const dayKcal=(days,d)=>days[d].reduce((a,i)=>a+(i==null?0:R[i].kc),0);
@@ -332,7 +362,7 @@ async function checkedToPantry(){
 function planText(kind){
   const days=planDays(kind),p=S.plans[kind];if(!days)return '';
   const L=[kind==='week'?'Menú de la semana':'Menú del mes'];
-  days.forEach((row,d)=>{L.push('');L.push(dayLabel(addDays(p.start_date,d))+':');row.forEach((i,s)=>L.push('- '+SLOTS[s]+': '+(i==null?'-':R[i].n)));});
+  const left=planMeta(kind).left;days.forEach((row,d)=>{L.push('');L.push(dayLabel(addDays(p.start_date,d))+':');row.forEach((i,s)=>{const v=left[d+','+s];L.push('- '+SLOTS[s]+': '+(i==null?'-':R[i].n+(v&&v.k==='sobra'?' (sobras)':v&&v.k==='extra'?' (cocinado de más)':'')));});});
   const c=shopping(kind),k=Object.keys(c);
   if(k.length){L.push('');L.push('Lista de la compra:');k.forEach(x=>L.push('- '+nm(x)+' (x'+c[x]+')'));}
   return L.join('\n');
@@ -435,10 +465,14 @@ function renderHousehold(app){
 function renderIng(soft){
   const root=$('s-ing');
   if(!root.dataset.built){
-    root.innerHTML='<p class="note">Marca lo que tienes en casa. Se comparte al momento con tu hermana. Doy por hecho aceite, sal, pimienta y especias.</p>'+
+    root.innerHTML='<div id="left-panel"></div><p class="note">Marca lo que tienes en casa. Se comparte al momento con tu hermana. Doy por hecho aceite, sal, pimienta y especias.</p>'+
      '<input id="q" class="field" type="search" placeholder="Buscar o añadir (ej. tofu, calabacín…)" autocomplete="off"><div id="ing-head"></div><div id="ing-list"></div>';
     root.dataset.built='1';
   }
+  let lh='<div class="row" style="justify-content:space-between"><h2>🥡 Sobras</h2><button class="btn small main" data-act="leftadd">➕ Añadir sobras</button></div>';
+  if(S.leftovers.length)lh+='<div class="cards">'+S.leftovers.map(x=>{const expired=x.expires_on<isoToday(),days=diffDays(isoToday(),x.expires_on),label=expired?'<span class="tag warn">Caducada: tírala</span>':days===0?'<span class="tag warn">Caduca hoy</span>':days===1?'<span class="tag warn">Caduca mañana</span>':'<span class="meta">hasta el '+esc(new Date(x.expires_on+'T12:00:00').toLocaleDateString("es-ES",{day:"numeric",month:"short"}))+'</span>';return '<div class="card"><span class="em">🥡</span><span style="flex:1"><b>'+esc(x.recipe)+'</b><br><span class="meta">'+fmtNum(+x.servings)+(+x.servings===1?' ración':' raciones')+' · '+(x.place==='nevera'?'🧊 nevera':'❄️ congelador')+'</span><br>'+label+'</span><button class="btn small" data-act="useleft" data-id="'+x.id+'">−1</button>'+(x.place==='nevera'?'<button class="btn small" data-act="freezeleft" data-id="'+x.id+'">❄️ Congelar</button>':'')+'<button class="ghost" data-act="delleft" data-id="'+x.id+'">🗑️</button></div>';}).join('')+'</div>';
+  if(S.leftadd)lh+='<div class="form"><b>Añadir sobras</b><label>Receta<select id="left-recipe">'+R.map((r,i)=>r.m==='c'?'<option value="'+i+'">'+esc(r.n)+'</option>':'').join('')+'</select></label><div class="row"><label>Raciones<select id="left-serv">'+[1,2,3,4].map(n=>'<option>'+n+'</option>').join('')+'</select></label><label>Lugar<select id="left-place"><option value="nevera">Nevera</option><option value="congelador">Congelador</option></select></label></div><div class="row"><button class="btn main" data-act="saveleft">Guardar</button><button class="btn" data-act="leftadd">Cancelar</button></div></div>';
+  $("left-panel").innerHTML=lh;
   $('ing-head').innerHTML='<div class="row" style="margin-bottom:6px"><span class="count">'+S.have.length+' en la despensa</span>'+
     (S.have.length?'<button class="btn small" data-act="clearall">Vaciar</button>':'')+'<button class="btn small main" data-act="tab" data-v="ideas">Ver ideas →</button></div>';
   const q=norm(S.q),all=allIng();
@@ -482,7 +516,7 @@ function extraTags(r){
   return h;
 }
 function statusTag(r){const m=miss(r).length;return m?'<span class="tag warn">Te falta'+(m>1?'n '+m:' 1')+'</span>':'<span class="tag ok">Lo tienes todo</span>';}
-function cardHTML(i){const r=R[i];return '<button class="card" data-act="open" data-i="'+i+'"><span class="em">'+r.e+'</span><span><span class="t">'+(isFav(r.n)?'⭐ ':'')+esc(r.n)+(r.custom?' <span class="tag n">mía</span>':'')+'</span><br>'+statusTag(r)+(ratingOf(r.n)?'<span class="tag n">'+starTxt(r.n)+'</span>':'')+extraTags(r)+'<span class="meta">'+r.t+' min · '+r.kc+' kcal'+(r.p?' · 💪':'')+'</span></span></button>';}
+function cardHTML(i){const r=R[i];return '<button class="card" data-act="open" data-i="'+i+'"><span class="em">'+r.e+'</span><span><span class="t">'+(isFav(r.n)?'⭐ ':'')+esc(r.n)+(r.custom?' <span class="tag n">mía</span>':'')+(r.edited?' <span class="tag n">✏️ editada</span>':'')+'</span><br>'+statusTag(r)+(ratingOf(r.n)?'<span class="tag n">'+starTxt(r.n)+'</span>':'')+extraTags(r)+'<span class="meta">'+r.t+' min · '+r.kc+' kcal'+(r.p?' · 💪':'')+'</span></span></button>';}
 function renderIdeas(){
   let h='<div class="row"><div class="seg" role="group"><button aria-pressed="'+(S.mom==='d')+'" data-act="mom" data-v="d">Desayuno</button><button aria-pressed="'+(S.mom==='c')+'" data-act="mom" data-v="c">Comida / cena</button></div><button class="btn main" data-act="surprise">🎲 Sorpréndeme</button><button class="btn" data-act="newrec">➕ Mi receta</button><button class="btn" data-act="hist">📖 Historial</button></div>'+filtersHTML();
   if(!S.have.length)h+='<p class="note" style="margin-top:12px">Aún no hay nada en la despensa. Mientras, te enseño todas las ideas.</p>';
@@ -504,7 +538,7 @@ function tandaTips(kind){
   const today=isoToday(),occ={};
   days.forEach((row,d)=>{
     const date=addDays(p.start_date,d);if(date<today||diffDays(today,date)>6)return;
-    row.forEach((i,sl)=>{if(i==null)return;R[i].req.forEach(x=>{if(TANDA[x])(occ[x]=occ[x]||[]).push({d,sl,date});});});
+    row.forEach((i,sl)=>{if(i==null||planMeta(kind).left[d+','+sl])return;R[i].req.forEach(x=>{if(TANDA[x])(occ[x]=occ[x]||[]).push({d,sl,date});});});
   });
   const tips=[];
   Object.keys(occ).forEach(id=>{
@@ -533,7 +567,7 @@ function renderPlan(){
     row.forEach((i,s)=>{
       h+='<div class="slot"><span class="lbl">'+SLOTS[s]+'</span>';
       if(i==null)h+='<span class="nm meta">Sin ideas con estos filtros</span>';
-      else{const ok=!miss(R[i]).length;h+='<span class="dot '+(ok?'ok':'warn')+'"></span><button class="nm" '+(S.swap?'data-act="swapto" data-d="'+d+'" data-s="'+s+'"':'data-act="open" data-i="'+i+'" data-p="'+peopleAt(kind,d,s)+'"')+'>'+(isFav(R[i].n)?'⭐ ':'')+R[i].e+' '+esc(R[i].n)+(meta.cook[d+','+s]?' <span class="meta">· 👨‍🍳 '+esc(memberName(meta.cook[d+','+s]))+'</span>':'')+'</button>';}
+      else{const key=d+','+s,mark=meta.left[key],ok=!miss(R[i]).length,prefix=mark&&mark.k==='sobra'?'🥡 Sobras · ':mark&&mark.k==='extra'?'🍲 Cocinado el '+esc(dayLabel(addDays(p.start_date,+String(mark.from||'0').split(',')[0])))+' · ':'';h+='<span class="dot '+(ok?'ok':'warn')+'"></span><button class="nm" '+(S.swap?'data-act="swapto" data-d="'+d+'" data-s="'+s+'"':'data-act="open" data-i="'+i+'" data-p="'+servingsAt(kind,d,s)+'"')+'>'+(isFav(R[i].n)?'⭐ ':'')+prefix+R[i].e+' '+esc(R[i].n)+(Object.values(meta.left).some(v=>v&&v.k==='extra'&&v.from===key)?' <span class="meta">· 🍲 ×'+servingsAt(kind,d,s)+' raciones</span>':'')+(meta.cook[key]?' <span class="meta">· 👨‍🍳 '+esc(memberName(meta.cook[key]))+'</span>':'')+'</button>';}
       const locked=meta.locks.has(d+','+s);
       h+='<button class="ghost" aria-label="Personas" title="Personas que comen" data-act="people" data-d="'+d+'" data-s="'+s+'" style="width:auto;padding:0 8px;font-size:13px">👥'+peopleAt(kind,d,s)+'</button>'+
         '<button class="ghost" aria-label="'+(locked?'Desbloquear':'Bloquear')+'" data-act="lock" data-d="'+d+'" data-s="'+s+'">'+(locked?'🔒':'🔓')+'</button>'+
@@ -579,9 +613,9 @@ function menuFor(date){
 async function logMeal(e){
   const row=Object.assign({household_id:S.hh.id,user_id:S.user.id,day:S.mdate},e);
   const {error}=await sb.from('meal_log').insert(row).select().single();
-  if(error){toast('No se pudo guardar: '+error.message);return;}
+  if(error){toast('No se pudo guardar: '+error.message);return false;}
   const {data}=await sb.from('meal_log').select('*').eq('household_id',S.hh.id).gte('day',addDays(isoToday(),-35)).order('created_at',{ascending:true});
-  S.log=data||[];S.madd=false;render();
+  S.log=data||[];S.madd=false;render();return true;
 }
 function bar(label,val,goal,unit){
   const pct=goal?Math.min(100,Math.round(val/goal*100)):0;
@@ -607,8 +641,22 @@ function proteinAssistant(uid,date,tot,goal){
   if(recs.length)h+='<div class="meta" style="margin:10px 0 4px">O una comida con buena proteína:</div><div class="cards">'+recs.map(i=>'<button class="card" data-act="logmenu" data-i="'+i+'" data-slot="comida"><span class="em">'+R[i].e+'</span><span><span class="t">Comí: '+esc(R[i].n)+'</span><br><span class="meta">'+R[i].pr+' g prot. · '+R[i].kc+' kcal'+(miss(R[i]).length?' · te falta algo':' · lo tienes todo')+'</span></span></button>').join('')+'</div>';
   return h+'<p class="meta" style="margin:8px 0 0">Los extras son valores medios aproximados.</p></div>';
 }
+function renderBody(uid){
+  const rows=S.body.filter(x=>x.user_id===uid).sort((a,b)=>b.day.localeCompare(a.day)||String(b.created_at).localeCompare(String(a.created_at))),last=rows[0],prev=rows[1],f=v=>v==null?'—':String(+v).replace('.',',');
+  const delta=(key)=>last&&prev&&last[key]!=null&&prev[key]!=null?'<span class="meta"> · '+(last[key]-prev[key]>=0?'▲ ':'▼ ')+Math.abs(last[key]-prev[key]).toFixed(1).replace('.',',')+'</span>':'';
+  let h='<div class="panel"><b>🧍 Composición corporal de '+esc(memberName(uid))+'</b>';
+  if(last){const fields=[['Peso',last.weight_kg,' kg','weight_kg'],['Altura',last.height_cm,' cm'],['Grasa',last.fat_pct,' %','fat_pct'],['Agua',last.water_pct,' %'],['Músculo',last.muscle_pct,' %','muscle_pct'],['Edad',last.age,''],['Sexo',last.sex==='h'?'Hombre':last.sex==='m'?'Mujer':null,''],['Reposo',last.bmr_kcal,' kcal'],['Actividad',last.activity,'']].filter(x=>x[1]!=null).map(x=>x[0]+': '+(typeof x[1]==='string'&&isNaN(+x[1])?x[1]:f(x[1]))+x[2]+(x[3]?delta(x[3]):''));h+='<div class="meta" style="margin-top:8px">'+esc(dayLabel(last.day))+(fields.length?'<br>'+fields.join(' \u00b7 '):'')+'</div>'; }
+  else h+='<p class="note">Aún no hay mediciones de composición corporal.</p>';
+  h+='<button class="btn small" data-act="bodyadd">➕ Nueva medición</button>';
+  const tape=rows.find(x=>GUIDE.sites.some(s=>x[s[2]]!=null));if(tape){const keys=GUIDE.sites,idx=tapeIndices(tape),old=rows.filter(x=>x!==tape);h+='<div class="panel"><b>📏 Medidas con cinta ('+esc(dayLabel(tape.day))+')</b><div class="meta">'+keys.filter(s=>tape[s[2]]!=null).map(s=>{const p=old.find(x=>x[s[2]]!=null),v=+tape[s[2]],d=p?v-+p[s[2]]:null;return esc(s[0])+': '+String(v).replace('.',',')+' cm'+(d==null?'':' <span class="meta">'+(d>=0?'▲ ':'▼ ')+Math.abs(d).toFixed(1).replace('.',',')+'</span>');}).join(' · ')+'</div>'+idxHTML(idx)+'</div><div class="panel"><b>% de grasa por métodos</b><p>'+['Báscula: '+((rows.find(x=>x.fat_pct!=null)||{}).fat_pct==null?'':String(rows.find(x=>x.fat_pct!=null).fat_pct).replace('.',',')+' %'),'Marina EE. UU.: '+(idx.navyFat.value==null?'':String(idx.navyFat.value).replace('.',',')+' %'),'RFM: '+(idx.rfm.value==null?'':String(idx.rfm.value).replace('.',',')+' %')].filter(x=>!x.endsWith(': ')).join(' · ')+'</p><p class="meta">Son estimaciones con márgenes de error de varios puntos; compara siempre con el mismo método.</p></div>';}
+  h+='<button class="btn small" data-act="tapestart">📏 Medir con cinta</button><button class="btn small" data-act="tapeguide">📖 Cómo medir</button>';
+  if(S.badd){const val=(k,typ='number')=>'<input class="field" id="b-'+k+'" type="'+typ+'" value="'+esc(last&&last[k]!=null?last[k]:'')+'" style="margin:0">';h+='<div class="form"><label>Fecha'+('<input class="field" id="b-day" type="date" value="'+isoToday()+'" style="margin:0">')+'</label><div class="row">'+['weight_kg','height_cm','fat_pct','water_pct','muscle_pct','age','bmr_kcal'].map((k,i)=>'<label style="flex:1">'+['Peso kg','Altura cm','% grasa','% agua','% músculo','Edad','Metabolismo en reposo kcal'][i]+val(k)+'</label>').join('')+'</div><label>Sexo<select id="b-sex"><option value="">Sin especificar</option><option value="h"'+(last&&last.sex==='h'?' selected':'')+'>Hombre</option><option value="m"'+(last&&last.sex==='m'?' selected':'')+'>Mujer</option></select></label><label>Actividad<select id="b-activity">'+[[1.2,'Sedentario'],[1.375,'Ligera 1-3 días'],[1.55,'Moderada 3-5 días'],[1.725,'Alta 6-7 días'],[1.9,'Muy alta']].map(([n,t])=>'<option value="'+n+'"'+(last&&+last.activity===n?' selected':'')+'>'+n+' '+t+'</option>').join('')+'</select></label><div class="row"><button class="btn main" data-act="bodysave">Guardar medición</button><button class="btn" data-act="bodyadd">Cancelar</button></div></div>';}
+  if(rows.length){const hist=rows.slice(0,10),plot=rows.slice(0,12).reverse(),wp=plot.filter(x=>x.weight_kg!=null),min=Math.min(...wp.map(x=>+x.weight_kg)),max=Math.max(...wp.map(x=>+x.weight_kg)),pts=wp.map((x,i)=>`${wp.length===1?150:10+i*280/(wp.length-1)},${90-(+x.weight_kg-min)/(max-min||1)*75}`).join(' '),fp=plot.filter(x=>x.fat_pct!=null),fmin=Math.min(...fp.map(x=>+x.fat_pct)),fmax=Math.max(...fp.map(x=>+x.fat_pct)),fpts=fp.map((x,i)=>`${fp.length===1?150:10+i*280/(fp.length-1)},${90-(+x.fat_pct-fmin)/(fmax-fmin||1)*75}`).join(' '),wpct=plot.filter(x=>x.waist_cm!=null),wmin=Math.min(...wpct.map(x=>+x.waist_cm)),wmax=Math.max(...wpct.map(x=>+x.waist_cm)),wpts=wpct.map((x,i)=>`${wpct.length===1?150:10+i*280/(wpct.length-1)},${90-(+x.waist_cm-wmin)/(wmax-wmin||1)*75}`).join(' ');h+='<h4>Historial</h4>'+(wp.length?'<svg viewBox="0 0 300 100" role="img" aria-label="Gráfico del peso y porcentaje de grasa"><polyline fill="none" stroke="var(--accent)" stroke-width="3" points="'+pts+'"/>'+(fp.length?'<polyline fill="none" stroke="var(--ok)" stroke-width="3" points="'+fpts+'"/>':'')+(wpct.length?'<polyline fill="none" stroke="var(--warn)" stroke-width="3" points="'+wpts+'"/>':'')+'</svg><span class="meta"><span style="color:var(--accent)">━ Peso</span>'+(fp.length?' <span style="color:var(--ok)">━ % grasa</span>':'')+(wpct.length?' <span style="color:var(--warn)">━ Cintura</span>':'')+'</span>':'')+'<div class="cards">'+hist.map(x=>'<div class="card"><span style="flex:1">'+[esc(dayLabel(x.day))].concat([[x.weight_kg,' kg'],[x.fat_pct,' % grasa'],[x.muscle_pct,' % músculo'],[x.water_pct,' % agua'],[x.waist_cm,' cm cintura']].filter(y=>y[0]!=null).map(y=>f(y[0])+y[1])).join(' · ')+'</span><button class="ghost" data-act="bodydel" data-id="'+x.id+'">🗑️</button></div>').join('')+'</div>';}
+  const g=last?suggestGoals(last):null;if(g&&g.bmr){h+='<div class="tip">Metabolismo en reposo ≈ '+Math.round(g.bmr)+' kcal ('+esc(g.method)+') · Gasto diario ≈ '+Math.round(g.tdee)+' kcal</div>'+g.options.map(o=>'<div class="row"><span style="flex:1">'+o.name+': '+o.kcal+' kcal · '+(o.protein==null?'—':o.protein)+' g proteína</span><button class="btn small" data-act="usegoal" data-kcal="'+o.kcal+'" data-protein="'+(o.protein||20)+'">Usar como objetivo</button></div>').join('')+'<p class="meta">Orientativo, no sustituye a un profesional sanitario.</p>';}else h+='<p class="note">Para estimar objetivos, añade el metabolismo en reposo o peso y porcentaje de grasa; como alternativa, peso, altura, edad y sexo.</p>';
+  return h+'</div>';
+}
 function renderMac(){
-  if(arguments[0]&&S.madd&&document.activeElement&&$('s-mac').contains(document.activeElement)&&document.activeElement.tagName!=='BUTTON')return;
+  if(arguments[0]&&(S.madd||S.badd)&&document.activeElement&&$('s-mac').contains(document.activeElement)&&document.activeElement.tagName!=='BUTTON')return;
   const date=S.mdate||isoToday(),uid=S.muser||S.user.id,mine=uid===S.user.id;
   const m=S.members.find(x=>x.user_id===uid)||{};
   const tot=sumLog(uid,date,date);
@@ -617,6 +665,7 @@ function renderMac(){
   h+='<div class="chips" style="margin-bottom:10px">'+S.members.map(x=>'<button class="chip" aria-pressed="'+(x.user_id===uid)+'" data-act="muser" data-id="'+x.user_id+'">'+esc(x.display_name||'?')+(x.user_id===S.user.id?' (yo)':'')+'</button>').join('')+'</div>';
   h+='<div class="panel"><b>Total del día de '+esc(m.display_name||'?')+'</b>'+bar('🔥 Calorías',tot.kcal,m.kcal_goal,'kcal')+bar('💪 Proteína',tot.protein,m.protein_goal,'g')+bar('🍚 Hidratos',tot.carbs,0,'g')+bar('🥑 Grasas',tot.fat,0,'g')+
     (!m.kcal_goal&&mine?'<p class="meta">Puedes fijar tus objetivos diarios en Ajustes.</p>':'')+'</div>';
+  h+=renderBody(uid);
   if(S.members.length>1){
     h+='<div class="panel"><b>Comparativa del día</b>'+S.members.map(x=>{const t=sumLog(x.user_id,date,date);return '<div class="row" style="justify-content:space-between;margin-top:6px"><span>'+esc(x.display_name||'?')+'</span><span class="meta">'+t.kcal+' kcal · '+t.protein+' g prot. · '+t.carbs+' g hid. · '+t.fat+' g gras.</span></div>';}).join('')+'</div>';
   }
@@ -629,9 +678,11 @@ function renderMac(){
     h+='<h2>Añadir</h2><div class="row" style="margin-bottom:8px"><span class="meta">Ración:</span><div class="seg" role="group">'+[0.5,1,1.5,2].map(k=>'<button aria-pressed="'+(S.mserv===k)+'" data-act="mserv" data-v="'+k+'">'+fmtNum(k)+'</button>').join('')+'</div></div>';
     if(menu){
       h+='<div class="cards">';
-      menu.forEach((i,si)=>{if(i==null)return;const r=R[i];const slot=si===0?'comida':'cena';h+='<button class="card" data-act="logmenu" data-i="'+i+'" data-slot="'+slot+'"><span class="em">'+r.e+'</span><span><span class="t">Comí: '+esc(r.n)+'</span><br><span class="meta">'+MSLOT[slot]+' del menú · +'+Math.round(r.kc*S.mserv)+' kcal</span></span></button>';});
+      const planKind=['week','month'].find(k=>S.plans[k]&&diffDays(S.plans[k].start_date,date)>=0&&diffDays(S.plans[k].start_date,date)<(planDays(k)||[]).length);
+      menu.forEach((i,si)=>{if(i==null)return;const r=R[i],slot=si===0?'comida':'cena',d=diffDays(S.plans[planKind].start_date,date),mark=planMeta(planKind).left[d+','+si];h+='<button class="card" data-act="logmenu" data-i="'+i+'" data-slot="'+slot+'"'+(mark&&mark.k==='sobra'?' data-left="'+esc(mark.id)+'"':'')+'><span class="em">'+r.e+'</span><span><span class="t">'+(mark&&mark.k==='sobra'?'🥡 ':'')+'Comí: '+esc(r.n)+'</span><br><span class="meta">'+MSLOT[slot]+' del menú · +'+Math.round(r.kc*S.mserv)+' kcal</span></span></button>';});
       h+='</div>';
     }else h+='<p class="note">No hay menú para este día. Puedes añadir una receta o algo a mano.</p>';
+    const active=leftActive();if(active.length)h+='<h3>🥡 Comí sobras</h3><div class="cards">'+active.map(x=>{const i=byName(x.recipe),r=R[i],mac=i>=0?macrosOf(r):{kcal:0,protein:0,carbs:0,fat:0};return '<button class="card" data-act="logleft" data-id="'+x.id+'" data-i="'+i+'"><span class="em">🥡</span><span class="t">Comí sobras: '+esc(x.recipe)+' · '+Math.round(mac.kcal*S.mserv)+' kcal</span></button>';}).join('')+'</div>';
     h+='<p style="margin-top:10px"><button class="btn" data-act="madd">'+(S.madd?'Cerrar':'➕ Otra receta o algo a mano')+'</button></p>';
     if(S.madd){
       h+='<div class="form"><label>Receta <select id="m-rec"><option value="">— elegir —</option>'+R.map((r,i)=>'<option value="'+i+'">'+esc(r.e+' '+r.n)+'</option>').join('')+'</select></label>'+
@@ -691,13 +742,13 @@ function renderSheet(){
     if(isTok(x)&&has(x))extra=' ('+S.have.filter(h=>IM[h]&&IM[h].t===TT[x]).slice(0,3).map(h=>IM[h].n).join(', ')+')';
     return '<span class="'+(has(x)?'y':'no')+'">'+(has(x)?'✓ ':'✗ ')+esc(nm(x)+extra)+'</span>';
   }).join('');
-  root.innerHTML='<div class="overlay" data-act="closesheet" data-bg="1"><div class="sheet" role="dialog" aria-modal="true"><h3>'+r.e+' '+esc(r.n)+(r.custom?' <span class="tag n">mía</span>':'')+'</h3><div class="meta">'+r.t+' min'+(ratingOf(r.n)?' · '+starTxt(r.n):'')+'</div>'+
+  root.innerHTML='<div class="overlay" data-act="closesheet" data-bg="1"><div class="sheet" role="dialog" aria-modal="true"><h3>'+r.e+' '+esc(r.n)+(r.custom?' <span class="tag n">mía</span>':'')+(r.edited?' <span class="tag n">✏️ editada</span>':'')+'</h3><div class="meta">'+r.t+' min'+(ratingOf(r.n)?' · '+starTxt(r.n):'')+'</div>'+
    '<div class="ing">'+chips+'</div>'+sheetInfo(r)+'<div class="macro">≈ '+r.kc+' kcal · '+r.pr+' g de proteína por ración</div>'+
    '<h4>Ingredientes</h4><div class="row" style="margin-bottom:6px"><span class="meta">Raciones:</span><div class="seg">'+[1,2,3,4].map(k=>'<button aria-pressed="'+(S.serv===k)+'" data-act="serv" data-v="'+k+'">'+k+'</button>').join('')+'</div></div>'+
    '<ul class="q">'+r.q.map(it=>'<li>'+esc(fmtQ(it,S.serv))+'</li>').join('')+'</ul><h4>Preparación</h4><ol>'+r.s.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ol>'+
    (r.k?'<div class="tip">💡 '+esc(r.k)+'</div>':'')+'<p class="meta">Calorías y proteína aproximadas por ración, sin contar opcionales.</p>'+
    '<div class="row"><button class="btn main" data-act="cook" data-i="'+i+'">👨‍🍳 Cocinar</button><button class="btn" data-act="closesheet">Cerrar</button><button class="btn" data-act="fav" data-i="'+i+'">'+(isFav(r.n)?'⭐ Quitar de favoritas':'☆ Marcar favorita')+'</button><button class="btn" data-act="other">🎲 Otra idea</button>'+
-    (r.custom?'<button class="btn" data-act="editrec" data-i="'+i+'">✏️ Editar</button><button class="btn danger" data-act="delrec" data-i="'+i+'">🗑️ Borrar</button>':'')+'</div></div></div>';
+    '<button class="btn" data-act="editrec" data-i="'+i+'">✏️ Editar</button>'+(r.edited?'<button class="btn" data-act="restorerec" data-i="'+i+'">↩️ Restaurar original</button>':'')+(r.custom?'<button class="btn danger" data-act="delrec" data-i="'+i+'">🗑️ Borrar</button>':'')+'</div></div></div>';
 }
 // ---------- Ventanas: cocinar, historial, opciones de comida ----------
 function renderModal(){
@@ -709,7 +760,7 @@ function renderModal(){
     const n=r.s.length;
     let body='';
     if(m.stage==='rate'){
-      body='<h2 style="font-size:24px;text-align:center">¿Qué tal ha salido?</h2><div class="row" style="justify-content:center;gap:6px;margin:16px 0">'+[1,2,3,4,5].map(k=>'<button class="ghost" style="width:56px;height:56px;font-size:30px" aria-label="'+k+' estrellas" data-act="rate" data-v="'+k+'">'+(k<=(m.rating||0)?'★':'☆')+'</button>').join('')+'</div>'+
+      body='<h2 style="font-size:24px;text-align:center">¿Qué tal ha salido?</h2><div class="row" style="justify-content:center;gap:6px;margin:16px 0">'+[1,2,3,4,5].map(k=>'<button class="ghost" style="width:56px;height:56px;font-size:30px" aria-label="'+k+' estrellas" data-act="rate" data-v="'+k+'">'+(k<=(m.rating||0)?'★':'☆')+'</button>').join('')+'</div><p>¿Han sobrado raciones?</p><div class="seg">'+[0,1,2,3,4].map(k=>'<button data-act="leftcount" data-v="'+k+'" aria-pressed="'+(m.left===k)+'">'+k+'</button>').join('')+'</div>'+(m.left?'<p><div class="seg"><button data-act="leftplace" data-v="nevera" aria-pressed="'+(m.place==='nevera')+'">Nevera</button><button data-act="leftplace" data-v="congelador" aria-pressed="'+(m.place==='congelador')+'">Congelador</button></div></p>':'')+
         '<div class="row" style="justify-content:center"><button class="btn main" data-act="cookdone">✅ Guardar en el historial</button><button class="btn" data-act="modalclose">Salir sin guardar</button></div>';
     }else{
       body='<div class="meta" style="font-size:15px">Paso '+(m.step+1)+' de '+n+'</div><div style="height:6px;background:var(--chip);border-radius:99px;margin:6px 0 18px"><div style="height:100%;width:'+Math.round((m.step+1)/n*100)+'%;background:var(--accent);border-radius:99px"></div></div>'+
@@ -721,6 +772,14 @@ function renderModal(){
     root.innerHTML='<div style="position:fixed;inset:0;z-index:30;background:var(--bg);overflow:auto;padding:calc(14px + env(safe-area-inset-top)) 18px 40px"><div style="max-width:640px;margin:0 auto"><div class="row" style="justify-content:space-between;margin-bottom:12px"><b style="font-size:18px">'+r.e+' '+esc(r.n)+'</b><button class="ghost" aria-label="Cerrar" data-act="modalclose">✕</button></div>'+body+'</div></div>';
     return;
   }
+  if(m.type==='tapeguide'){
+    root.innerHTML='<div style="position:fixed;inset:0;z-index:30;background:var(--bg);overflow:auto;padding:calc(14px + env(safe-area-inset-top)) 18px 40px"><div class="sheet" style="margin:auto"><div class="row" style="justify-content:space-between"><h3>📖 Cómo medir</h3><button class="ghost" data-act="modalclose">✕</button></div><ul>'+GUIDE.general.map(x=>'<li>'+esc(x)+'</li>').join('')+'</ul>'+GUIDE.sites.map(x=>'<h4>'+esc(x[0])+'</h4><p>'+esc(x[1])+'</p>').join('')+'<h4>Cómo interpretar</h4><p>IMC: bajo peso &lt;18,5; normal 18,5–24,9; sobrepeso 25–29,9; obesidad ≥30. Cintura OMS: hombres 94/102 cm y mujeres 80/88 cm (aumentado/alto). Cintura/altura: saludable &lt;0,5; riesgo aumentado 0,5–0,59; alto ≥0,6. Cintura/cadera: riesgo ≥0,90 en hombres y ≥0,85 en mujeres.</p><p class="note">Orientativo: no sustituye una valoración profesional.</p></div></div>';return;
+  }
+  if(m.type==='tape'){
+    if(m.step===0){root.innerHTML='<div style="position:fixed;inset:0;z-index:30;background:var(--bg);overflow:auto;padding:18px"><div class="sheet" style="margin:auto"><div class="row" style="justify-content:space-between"><h3>📏 Medir con cinta · Datos básicos</h3><button class="ghost" data-act="modalclose">✕</button></div><label>Altura (cm)<input class="field" id="tape-height" inputmode="decimal" value="'+esc(m.r.height_cm||'')+'"></label><label>Peso (kg, solo si tenéis báscula)<input class="field" id="tape-weight" inputmode="decimal" value="'+esc(m.r.weight_kg||'')+'"></label><label>Sexo<select class="field" id="tape-sex"><option value="">Sin especificar</option><option value="h" '+(m.r.sex==='h'?'selected':'')+'>Hombre</option><option value="m" '+(m.r.sex==='m'?'selected':'')+'>Mujer</option></select></label><label>Edad<input class="field" id="tape-age" inputmode="numeric" value="'+esc(m.r.age||'')+'"></label><button class="btn main" data-act="tapenext">Siguiente ▶</button></div></div>';return;}
+    if(m.step<=7){const s=GUIDE.sites[m.step-1],vals=m.r[s[2]]||['','',''],a=avgReadings(vals);root.innerHTML='<div style="position:fixed;inset:0;z-index:30;background:var(--bg);overflow:auto;padding:18px"><div class="sheet" style="margin:auto"><div class="row" style="justify-content:space-between"><h3>'+esc(s[0])+'</h3><button class="ghost" data-act="modalclose">✕</button></div><div class="meta">Paso '+m.step+' de 7</div><div style="height:6px;background:var(--chip);border-radius:8px"><div style="height:100%;width:'+Math.round(m.step/7*100)+'%;background:var(--accent)"></div></div><p style="font-size:21px">'+esc(s[1])+'</p><div class="row">'+[0,1,2].map((n)=>n<2||a.needThird?'<label style="flex:1">'+(n+1)+'.ª toma<input class="field tape-read" data-n="'+n+'" inputmode="decimal" value="'+esc(vals[n]||'')+'"></label>':'').join('')+'</div>'+(a.needThird?'<p class="note">Las dos tomas difieren más de 1 cm: toma una tercera</p>':'')+'<p id="tape-value">Valor: '+(a.value==null?'—':String(a.value).replace('.',',')+' cm')+'</p><div class="row"><button class="btn" data-act="tapeprev">◀ Anterior</button><button class="btn" data-act="tapeskip">Saltar esta medida</button><button class="btn main" data-act="tapenext">Siguiente ▶</button></div></div></div>';return;}
+    const idx=tapeIndices(Object.assign({},m.r,Object.fromEntries(GUIDE.sites.map(s=>[s[2],avgReadings(m.r[s[2]]||[]).value]))));root.innerHTML='<div class="overlay"><div class="sheet"><h3>Resumen de medición</h3><table style="width:100%">'+GUIDE.sites.map(s=>'<tr><td>'+esc(s[0])+'</td><td>'+(avgReadings(m.r[s[2]]||[]).value==null?'—':String(avgReadings(m.r[s[2]]||[]).value).replace('.',',')+' cm')+'</td></tr>').join('')+'</table><h4>Índices</h4>'+idxHTML(idx)+'<label>Notas<textarea class="field" id="tape-notes" maxlength="300"></textarea></label><div class="row"><button class="btn" data-act="tapeprev">◀ Anterior</button><button class="btn main" data-act="tapesave">💾 Guardar medición</button></div><button class="btn" data-act="modalclose">Cerrar</button></div></div>';return;
+  }
   if(m.type==='hist'){
     const rows=S.cooked.slice(0,40);
     root.innerHTML='<div class="overlay" data-act="modalclose" data-bg="1"><div class="sheet"><h3>📖 Historial</h3><p class="note">Lo que habéis cocinado y cómo ha salido.</p>'+
@@ -730,11 +789,15 @@ function renderModal(){
   }
   if(m.type==='slot'){
     const kind=S.pk,days=planDays(kind),i=days&&days[m.d]&&days[m.d][m.s],meta=planMeta(kind),key=m.d+','+m.s,cook=meta.cook[key]||'';
+    const mark=meta.left[key],active=leftActive(),free=[];if(i!=null&&!mark){for(let z=m.d*2+m.s+1;z<days.length*2&&free.length<4;z++){const d=Math.floor(z/2),s=z%2;if(!meta.locks.has(d+','+s))free.push({d,s});}}
     root.innerHTML='<div class="overlay" data-act="modalclose" data-bg="1"><div class="sheet"><h3>'+(i!=null?R[i].e+' '+esc(R[i].n):'Comida')+'</h3><div class="meta">'+SLOTS[m.s]+' · '+esc(dayLabel(addDays(S.plans[kind].start_date,m.d)))+'</div>'+
       '<div class="cards" style="margin-top:12px">'+
       '<button class="card" data-act="slotchoose"><span class="em">🔎</span><span class="t">Elegir plato…</span></button>'+
       '<button class="card" data-act="swapstart"><span class="em">↔️</span><span class="t">Mover o intercambiar con otra comida</span></button>'+
-      (i!=null?'<button class="card" data-act="open" data-i="'+i+'" data-p="'+peopleAt(kind,m.d,m.s)+'"><span class="em">📖</span><span class="t">Ver la receta</span></button>':'')+'</div>'+
+      (i!=null?'<button class="card" data-act="open" data-i="'+i+'" data-p="'+servingsAt(kind,m.d,m.s)+'"><span class="em">📖</span><span class="t">Ver la receta</span></button>':'')+
+      (active.length?'<h4>🥡 Poner sobras aquí</h4>'+active.map(x=>'<button class="card" data-act="putleft" data-id="'+x.id+'"><span class="em">🥡</span><span class="t">'+esc(x.recipe)+' · '+fmtNum(+x.servings)+(+x.servings===1?' ración':' raciones')+'</span></button>').join(''):'')+
+      (free.length?'<h4>🍲 Cocinar de más para otra comida</h4>'+free.map(x=>'<button class="card" data-act="extra" data-d="'+x.d+'" data-s="'+x.s+'"><span class="t">'+esc(dayLabel(addDays(S.plans[kind].start_date,x.d)))+' · '+SLOTS[x.s]+'</span></button>').join(''):'')+
+      (mark?'<button class="btn" data-act="unmarkleft">Quitar marca de sobras</button>':'')+'</div>'+
       '<h4>👨‍🍳 ¿Quién cocina?</h4><div class="chips"><button class="chip" aria-pressed="'+(!cook)+'" data-act="setcook" data-id="">Nadie asignado</button>'+S.members.map(x=>'<button class="chip" aria-pressed="'+(cook===x.user_id)+'" data-act="setcook" data-id="'+x.user_id+'">'+esc(x.display_name||'?')+'</button>').join('')+'</div>'+
       '<p style="margin-top:14px"><button class="btn main" data-act="modalclose">Cerrar</button></p></div></div>';
     return;
@@ -762,7 +825,7 @@ function renderChooseList(){
 // ---------- Editor de recetas propias ----------
 const qLine=it=>{const [n,u,name]=it,nn=String(name).split('|')[0];return n?(String(n).replace('.',',')+' '+(u&&u!=='ud'?u+' ':'')+nn):nn;};
 function openEditor(r){
-  S.ed=r?{rid:r.rid,name:r.n,e:r.e,t:r.t,req:r.req.filter(x=>!isTok(x)),q:r.q.map(qLine).join('\n'),s:r.s.join('\n'),kc:r.kc,pr:r.pr,carbs:r.mac.carbs,fat:r.mac.fat,k:r.k||'',rf:''}
+  S.ed=r?{rid:r.rid||null,base:!r.custom?r.n:null,name:r.n,e:r.e,t:r.t,req:r.req.filter(x=>!isTok(x)),q:r.q.map(qLine).join('\n'),s:r.s.join('\n'),kc:r.kc,pr:r.pr,carbs:macrosOf(r).carbs,fat:macrosOf(r).fat,k:r.k||'',rf:''}
     :{rid:null,name:'',e:'🍽️',t:20,req:[],q:'',s:'',kc:'',pr:'',carbs:'',fat:'',k:'',rf:''};
   renderEditor();
 }
@@ -780,7 +843,7 @@ function renderEditor(){
   const inp=(id,ph,v,extra)=>'<input class="field" id="e-'+id+'" placeholder="'+ph+'" value="'+esc(v)+'" '+(extra||'')+' style="margin:0">';
   root.innerHTML='<div class="overlay"><div class="sheet" role="dialog" aria-modal="true"><h3>'+(e.rid?'Editar receta':'Nueva receta')+'</h3>'+
    '<div class="form" style="border:0;padding:0;margin-top:8px">'+
-   '<label>Nombre'+inp('name','Ej. Lentejas de la abuela',e.name,'maxlength="80"')+'</label>'+
+    '<label>Nombre'+inp('name','Ej. Lentejas de la abuela',e.name,'maxlength="80"'+(e.base?' disabled':'') )+'</label>'+(e.base?'<p class="meta">El nombre de las recetas de serie no se cambia (se usa en menús e historial).</p>':'')+
    '<div class="row"><label style="flex:1">Emoji'+inp('e','🍽️',e.e,'maxlength="4"')+'</label><label style="flex:1">Minutos'+inp('t','20',e.t,'type="number" inputmode="numeric" min="1" max="240"')+'</label></div>'+
    '<label>Ingredientes principales (los que cuentan para la lista de la compra)'+inp('rf','Buscar ingrediente…',e.rf||'')+'</label><div class="chips" id="ed-chips" style="max-height:170px;overflow:auto"></div>'+
    '<label>Ingredientes para 1 ración (uno por línea)<textarea class="field" id="e-q" rows="5" placeholder="200 g garbanzos&#10;1 cebolla&#10;2 cda aceite de oliva" style="margin:0">'+esc(e.q)+'</textarea></label>'+
@@ -792,17 +855,32 @@ function renderEditor(){
    '<div class="row"><button class="btn main" data-act="saverec" type="button">Guardar receta</button><button class="btn" data-act="closeed" type="button">Cancelar</button></div></div></div></div>';
   renderEdChips();
 }
+async function renameRecipeReferences(oldName,newName){
+  for(const kind of ['week','month']){
+    const p=S.plans[kind];if(!p||!p.plan||!Array.isArray(p.plan.days))continue;
+    p.plan.days=p.plan.days.map(day=>Array.isArray(day)?day.map(v=>v===oldName?newName:v):day);
+    const {error}=await sb.from('meal_plans').update({plan:p.plan,updated_at:new Date().toISOString()}).eq('id',p.id);
+    if(error)toast('No se pudo actualizar el menú ('+kind+'): '+error.message);
+  }
+  for(const table of ['cooked_log','leftovers']){
+    const {error}=await sb.from(table).update({recipe:newName}).eq('household_id',S.hh.id).eq('recipe',oldName);
+    if(error)toast('No se pudieron actualizar '+(table==='cooked_log'?'el historial':'las sobras')+': '+error.message);
+  }
+}
 async function saveRecipe(){
   const e=S.ed;if(!e)return;
   const name=String(e.name||'').trim().slice(0,80);
-  if(!name){toast('Ponle un nombre');return;}
-  if(R.some(r=>r.n===name&&r.rid!==e.rid)){toast('Ya hay una receta con ese nombre');return;}
+  if(!e.base&&!name){toast('Ponle un nombre');return;}
+  if(!e.base&&R.some(r=>r.n===name&&r.rid!==e.rid)){toast('Ya hay una receta con ese nombre');return;}
   const num=(v,max)=>Math.min(max,Math.max(0,Math.round(+v)||0));
   const lines=t=>String(t||'').split('\n').map(x=>x.trim()).filter(Boolean).slice(0,40);
   const data={e:(String(e.e||'').trim()||'🍽️').slice(0,4),t:Math.max(1,num(e.t,240)),req:e.req.slice(0,30),q:lines(e.q),s:lines(e.s),kc:num(e.kc,3000),pr:num(e.pr,300),carbs:num(e.carbs,500),fat:num(e.fat,300),k:String(e.k||'').slice(0,200)};
   if(!data.q.length||!data.s.length){toast('Añade ingredientes y pasos');return;}
-  const res=e.rid?await sb.from('custom_recipes').update({name,data}).eq('id',e.rid):await sb.from('custom_recipes').insert({household_id:S.hh.id,created_by:S.user.id,name,data});
+  if(e.base)data.base=e.base;
+  const oldName=e.rid&&!e.base?(S.crecipes.find(x=>x.id===e.rid)||{}).name:null;
+  const res=e.rid?await sb.from('custom_recipes').update({name:e.base||name,data}).eq('id',e.rid):await sb.from('custom_recipes').insert({household_id:S.hh.id,created_by:S.user.id,name:e.base||name,data});
   if(res.error){toast('No se pudo guardar: '+res.error.message);return;}
+  if(oldName&&oldName!==name)await renameRecipeReferences(oldName,name);
   const {data:rows}=await sb.from('custom_recipes').select('*').eq('household_id',S.hh.id).order('created_at',{ascending:true});
   S.crecipes=rows||[];buildRecipes();S.ed=null;renderEditor();render();toast('Receta guardada');
 }
@@ -816,6 +894,11 @@ function candidates(type,exclude){
 const A={
   tab:d=>{S.tab=d.v;window.scrollTo(0,0);render();},
   toggle:d=>{const i=S.have.indexOf(d.id);i>=0?S.have.splice(i,1):S.have.push(d.id);savePantry();render(true);},
+  leftadd:()=>{S.leftadd=!S.leftadd;render(true);},
+  saveleft:async()=>{const r=R[+$('left-recipe').value];const x=await addLeftover(r.n,+$('left-serv').value,$('left-place').value);if(x){S.leftadd=false;toast('Sobras guardadas');render(true);}},
+  useleft:async d=>{await useLeftover(d.id,1);render(true);},
+  freezeleft:async d=>{const {error}=await sb.from('leftovers').update({place:'congelador',expires_on:addDays(isoToday(),90)}).eq('id',d.id);if(error)toast('No se pudo congelar: '+error.message);else{const x=S.leftovers.find(l=>l.id===d.id);if(x){x.place='congelador';x.expires_on=addDays(isoToday(),90);}render(true);}},
+  delleft:async d=>{const {error}=await sb.from('leftovers').delete().eq('id',d.id);if(error)toast('No se pudo borrar: '+error.message);else{S.leftovers=S.leftovers.filter(x=>x.id!==d.id);render(true);}},
   clearall:()=>{S.have=[];savePantry();render(true);},
   startadd:()=>{S.adding=true;render(true);},
   canceladd:()=>{S.adding=false;render(true);},
@@ -838,6 +921,7 @@ const A={
   fav:d=>{const n=R[+d.i].n,k=S.favs.indexOf(n);k>=0?S.favs.splice(k,1):S.favs.push(n);savePantry();render();},
   newrec:()=>{openEditor(null);},
   editrec:d=>{S.sheet=null;openEditor(R[+d.i]);},
+  restorerec:async d=>{const r=R[+d.i];if(!r||!r.edited||!confirm('\u00bfRestaurar \u00ab'+r.n+'\u00bb a su receta original?'))return;const {error}=await sb.from('custom_recipes').delete().eq('id',r.rid);if(error){toast('No se pudo restaurar: '+error.message);return;}S.crecipes=S.crecipes.filter(x=>x.id!==r.rid);const {data}=await sb.from('custom_recipes').select('*').eq('household_id',S.hh.id).order('created_at',{ascending:true});S.crecipes=data||[];buildRecipes();S.sheet=null;render();},
   delrec:async d=>{const r=R[+d.i];if(!r||!r.custom)return;if(!confirm('¿Borrar «'+r.n+'»?'))return;await sb.from('custom_recipes').delete().eq('id',r.rid);S.crecipes=S.crecipes.filter(x=>x.id!==r.rid);S.sheet=null;buildRecipes();render();},
   closeed:()=>{S.ed=null;renderEditor();},
   edtoggle:d=>{const k=S.ed.req.indexOf(d.id);k>=0?S.ed.req.splice(k,1):S.ed.req.push(d.id);renderEdChips();},
@@ -850,7 +934,19 @@ const A={
   muser:d=>{S.muser=d.id;S.madd=false;render();},
   mserv:d=>{S.mserv=+d.v;render();},
   madd:()=>{S.madd=!S.madd;render();},
-  logmenu:d=>{const r=R[+d.i],m=macrosOf(r),k=S.mserv;logMeal({slot:d.slot,name:r.n,servings:k,kcal:Math.round(m.kcal*k),protein:Math.round(m.protein*k),carbs:Math.round(m.carbs*k),fat:Math.round(m.fat*k)});},
+  bodyadd:()=>{S.badd=!S.badd;render();},
+  bodysave:async()=>{const fields=['weight_kg','height_cm','fat_pct','water_pct','muscle_pct','age','bmr_kcal'],ranges={weight_kg:[20,400],height_cm:[80,250],fat_pct:[1,75],water_pct:[20,80],muscle_pct:[10,90],age:[10,120],bmr_kcal:[500,5000]},labels={weight_kg:'peso',height_cm:'altura',fat_pct:'% de grasa',water_pct:'% de agua',muscle_pct:'% de músculo',age:'edad',bmr_kcal:'metabolismo en reposo'},row={household_id:S.hh.id,user_id:S.muser||S.user.id,day:$('b-day').value,sex:$('b-sex').value||null,activity:+$('b-activity').value,created_by:S.user.id};for(const k of fields){const raw=$('b-'+k).value;if(raw===''){row[k]=null;continue;}const v=Number(raw);if(!Number.isFinite(v)||v<ranges[k][0]||v>ranges[k][1]||(k==='age'&&!Number.isInteger(v))||(k==='bmr_kcal'&&!Number.isInteger(v))){toast('Revisa '+labels[k]+' (entre '+ranges[k][0]+' y '+ranges[k][1]+')');return;}row[k]=v;}if(!row.day||row.activity<1.1||row.activity>2.5){toast('Revisa la fecha y la actividad');return;}const {error}=await sb.from('body_metrics').insert(row);if(error){toast('No se pudo guardar: '+error.message);return;}const {data}=await sb.from('body_metrics').select('*').eq('household_id',S.hh.id).order('day',{ascending:false}).order('created_at',{ascending:false}).limit(500);S.body=data||[];S.badd=false;render();},
+  bodydel:async d=>{const {error}=await sb.from('body_metrics').delete().eq('id',d.id);if(error){toast('No se pudo borrar: '+error.message);return;}S.body=S.body.filter(x=>x.id!==d.id);render();},
+  tapestart:()=>{const last=S.body.filter(x=>x.user_id===S.muser).sort((a,b)=>b.day.localeCompare(a.day))[0]||{};S.modal={type:'tape',uid:S.muser,step:0,r:{height_cm:last.height_cm||'',weight_kg:last.weight_kg||'',sex:last.sex||'',age:last.age||''},extra:{}};renderModal();},
+  tapeguide:()=>{S.modal={type:'tapeguide'};renderModal();},
+  tapenext:()=>{const m=S.modal;if(m.step===0){m.r.height_cm=$('tape-height').value;m.r.weight_kg=$('tape-weight').value;m.r.sex=$('tape-sex').value;m.r.age=$('tape-age').value;}if(m.step<8)m.step++;renderModal();},
+  tapeprev:()=>{if(S.modal.step>0)S.modal.step--;renderModal();},
+  tapeskip:()=>{const s=GUIDE.sites[S.modal.step-1];S.modal.r[s[2]]=[];S.modal.step++;renderModal();},
+  tapesave:async()=>{const m=S.modal,fields=Object.fromEntries(GUIDE.sites.map(s=>[s[2],avgReadings(m.r[s[2]]||[]).value])),ranges={neck_cm:[20,70],waist_cm:[40,200],hip_cm:[50,200],arm_cm:[15,70],arm_flexed_cm:[15,75],thigh_cm:[25,100],calf_cm:[20,70]};for(const [k,v] of Object.entries(fields)){if(v!=null&&(v<ranges[k][0]||v>ranges[k][1])){toast('Revisa '+k+' (entre '+ranges[k][0]+' y '+ranges[k][1]+' cm)');return;}}const num=v=>v==null||v===''?null:Number(String(v).replace(',','.')),row={household_id:S.hh.id,user_id:m.uid,day:isoToday(),height_cm:num(m.r.height_cm),weight_kg:num(m.r.weight_kg),sex:m.r.sex||null,age:num(m.r.age),...fields,notes:$('tape-notes').value.slice(0,300),activity:(S.body.find(x=>x.user_id===m.uid)||{}).activity||null,created_by:S.user.id};if(row.height_cm!=null&&(row.height_cm<80||row.height_cm>250)){toast('Revisa altura (entre 80 y 250 cm)');return;}if(row.weight_kg!=null&&(row.weight_kg<20||row.weight_kg>400)){toast('Revisa peso (entre 20 y 400 kg)');return;}const {error}=await sb.from('body_metrics').insert(row);if(error){toast('No se pudo guardar: '+error.message);return;}const {data}=await sb.from('body_metrics').select('*').eq('household_id',S.hh.id).order('day',{ascending:false}).order('created_at',{ascending:false}).limit(500);S.body=data||[];S.modal=null;renderModal();render();toast('Medición guardada');},
+  tapeguideclose:()=>{S.modal=null;renderModal();},
+  usegoal:async d=>{const {error}=await sb.rpc('set_member_goals',{p_user:S.muser,p_kcal:+d.kcal,p_protein:+d.protein});if(error){toast('No se pudieron guardar los objetivos: '+error.message);return;}const {data}=await sb.from('household_members').select('user_id,display_name,kcal_goal,protein_goal').eq('household_id',S.hh.id);S.members=data||[];render();toast('Objetivos guardados');},
+  logmenu:async d=>{const r=R[+d.i],m=macrosOf(r),k=S.mserv,ok=await logMeal({slot:d.slot,name:r.n,servings:k,kcal:Math.round(m.kcal*k),protein:Math.round(m.protein*k),carbs:Math.round(m.carbs*k),fat:Math.round(m.fat*k)});if(ok&&d.left)await useLeftover(d.left,k);},
+  logleft:async d=>{const r=R[+d.i],x=S.leftovers.find(l=>l.id===d.id);if(!x||!r)return;const m=macrosOf(r),k=S.mserv,slot=new Date().getHours()<17?'comida':'cena',ok=await logMeal({slot,name:'Sobras: '+r.n,servings:k,kcal:Math.round(m.kcal*k),protein:Math.round(m.protein*k),carbs:Math.round(m.carbs*k),fat:Math.round(m.fat*k)});if(ok)await useLeftover(d.id,k);render();},
   logrecipe:()=>{const v=$('m-rec').value;if(v==='')return;const r=R[+v],m=macrosOf(r),k=S.mserv;logMeal({slot:r.m==='d'?'otro':'comida',name:r.n,servings:k,kcal:Math.round(m.kcal*k),protein:Math.round(m.protein*k),carbs:Math.round(m.carbs*k),fat:Math.round(m.fat*k)});},
   logmanual:()=>{
     const name=$('m-name').value.trim().slice(0,80);if(!name){toast('Escribe qué has comido');return;}
@@ -865,17 +961,22 @@ const A={
     const me=S.members.find(x=>x.user_id===S.user.id);if(me){me.kcal_goal=k;me.protein_goal=p;}
     toast('Objetivos guardados');render();
   },
-  cook:d=>{S.sheet=null;S.modal={type:'cook',i:+d.i,step:0,serv:S.serv,ing:false,stage:'steps',rating:0};lockScreen();renderModal();render();},
+  cook:d=>{S.sheet=null;S.modal={type:'cook',i:+d.i,step:0,serv:S.serv,ing:false,stage:'steps',rating:0,left:0,place:'nevera'};lockScreen();renderModal();render();},
   cookprev:()=>{if(S.modal.step>0){S.modal.step--;renderModal();}},
   cooknext:()=>{const r=R[S.modal.i];if(S.modal.step<r.s.length-1)S.modal.step++;else S.modal.stage='rate';renderModal();window.scrollTo(0,0);},
   cooking:()=>{S.modal.ing=!S.modal.ing;renderModal();},
   rate:d=>{S.modal.rating=+d.v;renderModal();},
-  cookdone:async()=>{const r=R[S.modal.i];if(await saveCooked(r.n,S.modal.rating)){toast('Guardado en el historial');A.modalclose();}},
-  modalclose:(d,e)=>{if(d&&d.bg&&e&&e.target!==e.currentTarget)return;if(S.modal&&S.modal.type==='cook')unlockScreen();S.modal=null;renderModal();render(true);},
+  leftcount:d=>{S.modal.left=+d.v;renderModal();},
+  leftplace:d=>{S.modal.place=d.v;renderModal();},
+  cookdone:async()=>{const r=R[S.modal.i],m=S.modal;if(await saveCooked(r.n,m.rating)){if(m.left){const x=await addLeftover(r.n,m.left,m.place);if(x)toast('Guardado · 🥡 '+fmtNum(m.left)+' raciones de sobras');}else toast('Guardado en el historial');A.modalclose();}},
+  modalclose:(d,e)=>{if(d&&d.bg&&e&&e.target!==e.currentTarget)return;if(S.modal&&S.modal.type==='tape'&&Object.values(S.modal.r||{}).some(v=>Array.isArray(v)?v.some(Boolean):!!v)&&!confirm('¿Cerrar y descartar la medición?'))return;if(S.modal&&S.modal.type==='cook')unlockScreen();S.modal=null;renderModal();render(true);},
   hist:()=>{S.modal={type:'hist'};renderModal();},
   delcooked:async d=>{await sb.from('cooked_log').delete().eq('id',d.id);S.cooked=S.cooked.filter(c=>c.id!==d.id);renderModal();render(true);},
   slotopen:d=>{S.modal={type:'slot',d:+d.d,s:+d.s};renderModal();},
   slotchoose:()=>{S.modal={type:'choose',d:S.modal.d,s:S.modal.s,q:''};renderModal();},
+  putleft:async d=>{const m=S.modal,kind=S.pk,days=planDays(kind),meta=planMeta(kind),lf=S.leftovers.find(x=>x.id===d.id);if(!lf)return;const i=byName(lf.recipe);if(i<0){toast('No se encuentra esa receta');return;}clearSlotLeft(meta,m.d,m.s);days[m.d][m.s]=i;meta.left[m.d+','+m.s]={k:'sobra',id:lf.id};await persistPlan(kind,days,meta);S.modal=null;renderModal();render();},
+  extra:async d=>{const m=S.modal,kind=S.pk,days=planDays(kind),meta=planMeta(kind),key=m.d+','+m.s;clearSlotLeft(meta,+d.d,+d.s);days[+d.d][+d.s]=days[m.d][m.s];meta.left[+d.d+','+d.s]={k:'extra',from:key};await persistPlan(kind,days,meta);S.modal=null;renderModal();render();},
+  unmarkleft:async()=>{const m=S.modal,days=planDays(S.pk),meta=planMeta(S.pk);delete meta.left[m.d+','+m.s];await persistPlan(S.pk,days,meta);S.modal=null;renderModal();render();},
   pickrec:async d=>{const m=S.modal;S.modal=null;renderModal();await setSlot(S.pk,m.d,m.s,+d.i);render();},
   swapstart:()=>{S.swap={d:S.modal.d,s:S.modal.s};S.modal=null;renderModal();render();},
   swapcancel:()=>{S.swap=null;render();},
@@ -910,7 +1011,7 @@ const A={
     const n=DAYS_N[S.pk],days=[];
     for(let k=0;k<n;k++)days.push(src[k%src.length].slice(0,2));
     A.modalclose();
-    await savePlan(S.pk,isoToday(),days,[],{locks:new Set(),people:{},cook:{}});
+    await savePlan(S.pk,isoToday(),days,[],{locks:new Set(),people:{},cook:{},left:{}});
     syncShopSummary();S.shopKind=S.pk;render();toast('Plantilla aplicada');
   },
   tpldel:async d=>{await sb.from('menu_templates').delete().eq('id',d.id);S.tpls=S.tpls.filter(x=>x.id!==d.id);renderModal();},
@@ -953,6 +1054,7 @@ document.addEventListener('click',e=>{
   const f=A[t.dataset.act];if(f){e.preventDefault();f(t.dataset,e);}
 });
 document.addEventListener('input',e=>{
+  if(S.modal&&S.modal.type==='tape'&&e.target.classList.contains('tape-read')){const s=GUIDE.sites[S.modal.step-1],ix=+e.target.dataset.n,vals=S.modal.r[s[2]]||['','',''];vals[ix]=e.target.value.replace(',','.');S.modal.r[s[2]]=vals;const a=avgReadings(vals),value=$('tape-value');if(value)value.textContent='Valor: '+(a.value==null?'—':String(a.value).replace('.',',')+' cm');if(a.needThird&&!document.querySelector('.tape-read[data-n="2"]')){const wrap=e.target.closest('.row');wrap.insertAdjacentHTML('beforeend','<label style="flex:1">3.ª toma<input class="field tape-read" data-n="2" inputmode="decimal"></label>');}return;}
   if(e.target.id==='ch-q'&&S.modal&&S.modal.type==='choose'){S.modal.q=e.target.value;renderChooseList();return;}
   if(S.ed&&e.target.id&&e.target.id.startsWith('e-')){const f=e.target.id.slice(2);S.ed[f]=e.target.value;if(f==='rf')renderEdChips();return;}
   if(e.target.id==='q'){S.q=e.target.value;S.adding=false;renderIng(true);}});

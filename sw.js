@@ -1,5 +1,5 @@
-const V='comidas-v8';
-const ASSETS=['./','./index.html','./app.js','./recipes.js','./config.js','./supabase.js','./manifest.webmanifest','./icon.svg'];
+const V='comidas-v10';
+const ASSETS=['./','./index.html','./app.js','./body.js','./recipes.js','./config.js','./supabase.js','./manifest.webmanifest','./icon.svg'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(ASSETS)).then(()=>self.skipWaiting()));});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==V).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));});
 self.addEventListener('fetch',e=>{
