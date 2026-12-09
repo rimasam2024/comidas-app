@@ -409,6 +409,7 @@ const FAT={
 };
 // Macros aproximados por ración
 export const macrosOf=r=>{
+  if(r.mac)return r.mac;
   const fat=FAT[r.n]??Math.round(r.kc*0.3/9);
   const carbs=Math.max(0,Math.round((r.kc-4*r.pr-9*fat)/4));
   return {kcal:r.kc,protein:r.pr,carbs,fat};
