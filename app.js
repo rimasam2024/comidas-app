@@ -1,5 +1,5 @@
 import {createClient} from './supabase.js';
-import {GORDER,GROUPS,ILIST,TT,TN,R} from './recipes.js';
+import {GORDER,GROUPS,ILIST,TT,TN,R,macrosOf} from './recipes.js';
 import {SUPABASE_URL,SUPABASE_KEY,VAPID_PUBLIC} from './config.js';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,autoRefreshToken:true}});
@@ -18,6 +18,7 @@ const S={
   tab:'ing',mom:'c',f:{r:0,p:0,s:0},more:false,adding:false,
   pk:'week',shopKind:'week',
   serv:1,q:'',sheet:null,
+  log:[],mdate:null,muser:null,mserv:1,madd:false,
   push:{supported:false,on:false,hour:19},
   screen:'loading',authMode:'in',authErr:'',busy:false
 };
@@ -77,16 +78,20 @@ async function loadHousehold(){
 }
 async function loadAll(){
   const id=S.hh.id;
-  const [p,pl,mem]=await Promise.all([
+  const [p,pl,mem,lg]=await Promise.all([
     sb.from('pantry').select('have,custom').eq('household_id',id).maybeSingle(),
     sb.from('meal_plans').select('*').eq('household_id',id).order('start_date',{ascending:false}),
-    sb.from('household_members').select('user_id,display_name').eq('household_id',id)
+    sb.from('household_members').select('user_id,display_name,kcal_goal,protein_goal').eq('household_id',id),
+    sb.from('meal_log').select('*').eq('household_id',id).gte('day',addDays(isoToday(),-35)).order('created_at',{ascending:true})
   ]);
   if(p.data){S.have=p.data.have||[];S.custom=p.data.custom||[];}
   rebuildIM();
   S.plans={week:null,month:null};
   (pl.data||[]).forEach(r=>{if(!S.plans[r.kind])S.plans[r.kind]=r;});
   S.members=mem.data||[];
+  S.log=lg.data||[];
+  if(!S.mdate)S.mdate=isoToday();
+  if(!S.muser)S.muser=S.user.id;
 }
 let chan=null;
 function subscribeRealtime(){
@@ -99,6 +104,9 @@ function subscribeRealtime(){
    .on('postgres_changes',{event:'*',schema:'public',table:'meal_plans',filter:'household_id=eq.'+id},async()=>{
       const {data}=await sb.from('meal_plans').select('*').eq('household_id',id).order('start_date',{ascending:false});
       S.plans={week:null,month:null};(data||[]).forEach(r=>{if(!S.plans[r.kind])S.plans[r.kind]=r;});render(true);})
+   .on('postgres_changes',{event:'*',schema:'public',table:'meal_log',filter:'household_id=eq.'+id},async()=>{
+      const {data}=await sb.from('meal_log').select('*').eq('household_id',id).gte('day',addDays(isoToday(),-35)).order('created_at',{ascending:true});
+      S.log=data||[];render(true);})
    .subscribe();
 }
 document.addEventListener('visibilitychange',async()=>{if(!document.hidden&&S.hh&&S.screen==='main'){await loadAll();render(true);}});
@@ -264,13 +272,13 @@ function render(soft){
   if(!app.dataset.main){
     app.innerHTML='<header><h1>🍳 ¿Qué como hoy?</h1><p class="sub" id="who"></p></header>'+
      '<nav><div class="tabs" role="tablist">'+
-     [['ing','🧺','Despensa'],['ideas','💡','Ideas'],['plan','📅','Menú'],['shop','🛒','Compra'],['set','⚙️','Ajustes']].map(t=>'<button class="tab" role="tab" id="t-'+t[0]+'" data-act="tab" data-v="'+t[0]+'">'+t[1]+'<br>'+t[2]+'</button>').join('')+
-     '</div></nav><main>'+['ing','ideas','plan','shop','set'].map(x=>'<section id="s-'+x+'" hidden></section>').join('')+'</main><div id="sheetroot"></div>';
+     [['ing','🧺','Despensa'],['ideas','💡','Ideas'],['plan','📅','Menú'],['shop','🛒','Compra'],['mac','📊','Macros'],['set','⚙️','Ajustes']].map(t=>'<button class="tab" role="tab" id="t-'+t[0]+'" data-act="tab" data-v="'+t[0]+'">'+t[1]+'<br>'+t[2]+'</button>').join('')+
+     '</div></nav><main>'+['ing','ideas','plan','shop','mac','set'].map(x=>'<section id="s-'+x+'" hidden></section>').join('')+'</main><div id="sheetroot"></div>';
     app.dataset.main='1';
   }
   const who=$('who');if(who)who.textContent='🔗 Compartido en «'+S.hh.name+'» · '+S.members.map(m=>m.display_name||'?').join(' y ');
-  ['ing','ideas','plan','shop','set'].forEach(x=>{$('s-'+x).hidden=x!==S.tab;$('t-'+x).setAttribute('aria-selected',x===S.tab?'true':'false');});
-  ({ing:renderIng,ideas:renderIdeas,plan:renderPlan,shop:renderShop,set:renderSet})[S.tab](soft);
+  ['ing','ideas','plan','shop','mac','set'].forEach(x=>{$('s-'+x).hidden=x!==S.tab;$('t-'+x).setAttribute('aria-selected',x===S.tab?'true':'false');});
+  ({ing:renderIng,ideas:renderIdeas,plan:renderPlan,shop:renderShop,mac:renderMac,set:renderSet})[S.tab](soft);
   renderSheet();
 }
 function renderAuth(app){
@@ -379,6 +387,75 @@ function renderShop(){
   }else h+='<div class="empty">No te falta nada 🎉</div>';
   $('s-shop').innerHTML=h;
 }
+
+// ---------- Macros ----------
+const MSLOT={comida:'Comida',cena:'Cena',otro:'Otro'};
+const memberName=id=>{const m=S.members.find(x=>x.user_id===id);return m?(m.display_name||'?'):'?';};
+const sumLog=(uid,from,to)=>S.log.filter(e=>e.user_id===uid&&e.day>=from&&e.day<=to).reduce((a,e)=>({kcal:a.kcal+e.kcal,protein:a.protein+e.protein,carbs:a.carbs+e.carbs,fat:a.fat+e.fat}),{kcal:0,protein:0,carbs:0,fat:0});
+function menuFor(date){
+  for(const kind of ['week','month']){
+    const p=S.plans[kind],days=planDays(kind);if(!p||!days)continue;
+    const i=diffDays(p.start_date,date);
+    if(i>=0&&days[i])return days[i];
+  }
+  return null;
+}
+async function logMeal(e){
+  const row=Object.assign({household_id:S.hh.id,user_id:S.user.id,day:S.mdate},e);
+  const {error}=await sb.from('meal_log').insert(row).select().single();
+  if(error){toast('No se pudo guardar: '+error.message);return;}
+  const {data}=await sb.from('meal_log').select('*').eq('household_id',S.hh.id).gte('day',addDays(isoToday(),-35)).order('created_at',{ascending:true});
+  S.log=data||[];S.madd=false;render();
+}
+function bar(label,val,goal,unit){
+  const pct=goal?Math.min(100,Math.round(val/goal*100)):0;
+  return '<div style="margin:8px 0"><div class="row" style="justify-content:space-between"><span>'+label+'</span><span class="meta"><b style="color:var(--ink)">'+val+'</b>'+(goal?' / '+goal:'')+' '+unit+'</span></div>'+
+    (goal?'<div style="height:8px;border-radius:99px;background:var(--chip);overflow:hidden"><div style="height:100%;width:'+pct+'%;background:'+(val>goal*1.1?'var(--warn)':'var(--ok)')+'"></div></div>':'')+'</div>';
+}
+function renderMac(){
+  if(arguments[0]&&S.madd&&document.activeElement&&$('s-mac').contains(document.activeElement)&&document.activeElement.tagName!=='BUTTON')return;
+  const date=S.mdate||isoToday(),uid=S.muser||S.user.id,mine=uid===S.user.id;
+  const m=S.members.find(x=>x.user_id===uid)||{};
+  const tot=sumLog(uid,date,date);
+  let h='<p class="note">Cuenta aproximada de lo que come cada uno. Los valores de las recetas son estimaciones por ración, no un cálculo nutricional exacto.</p>';
+  h+='<div class="row" style="justify-content:space-between;margin-bottom:10px"><button class="btn small" data-act="mday" data-v="-1">◀</button><b style="text-transform:capitalize">'+dayLabel(date)+(date===isoToday()?' · hoy':'')+'</b><button class="btn small" data-act="mday" data-v="1">▶</button></div>';
+  h+='<div class="chips" style="margin-bottom:10px">'+S.members.map(x=>'<button class="chip" aria-pressed="'+(x.user_id===uid)+'" data-act="muser" data-id="'+x.user_id+'">'+esc(x.display_name||'?')+(x.user_id===S.user.id?' (yo)':'')+'</button>').join('')+'</div>';
+  h+='<div class="panel"><b>Total del día de '+esc(m.display_name||'?')+'</b>'+bar('🔥 Calorías',tot.kcal,m.kcal_goal,'kcal')+bar('💪 Proteína',tot.protein,m.protein_goal,'g')+bar('🍚 Hidratos',tot.carbs,0,'g')+bar('🥑 Grasas',tot.fat,0,'g')+
+    (!m.kcal_goal&&mine?'<p class="meta">Puedes fijar tus objetivos diarios en Ajustes.</p>':'')+'</div>';
+  if(S.members.length>1){
+    h+='<div class="panel"><b>Comparativa del día</b>'+S.members.map(x=>{const t=sumLog(x.user_id,date,date);return '<div class="row" style="justify-content:space-between;margin-top:6px"><span>'+esc(x.display_name||'?')+'</span><span class="meta">'+t.kcal+' kcal · '+t.protein+' g prot. · '+t.carbs+' g hid. · '+t.fat+' g gras.</span></div>';}).join('')+'</div>';
+  }
+  const entries=S.log.filter(e=>e.user_id===uid&&e.day===date);
+  h+='<h2>Lo registrado</h2>';
+  h+=entries.length?'<div class="cards">'+entries.map(e=>'<div class="card"><span class="em">'+(e.slot==='cena'?'🌙':e.slot==='comida'?'🍽️':'🍎')+'</span><span style="flex:1"><span class="t">'+esc(e.name)+'</span><br><span class="meta">'+MSLOT[e.slot]+(e.servings!==1?' · ×'+String(e.servings).replace('.',','):'')+' · '+e.kcal+' kcal · '+e.protein+' g prot. · '+e.carbs+' hid. · '+e.fat+' gras.</span></span>'+(mine?'<button class="ghost" aria-label="Borrar" data-act="dellog" data-id="'+e.id+'">🗑️</button>':'')+'</div>').join('')+'</div>':'<div class="empty">Nada registrado este día.</div>';
+  if(mine){
+    const menu=menuFor(date);
+    h+='<h2>Añadir</h2><div class="row" style="margin-bottom:8px"><span class="meta">Ración:</span><div class="seg" role="group">'+[0.5,1,1.5,2].map(k=>'<button aria-pressed="'+(S.mserv===k)+'" data-act="mserv" data-v="'+k+'">'+fmtNum(k)+'</button>').join('')+'</div></div>';
+    if(menu){
+      h+='<div class="cards">';
+      menu.forEach((i,si)=>{if(i==null)return;const r=R[i];const slot=si===0?'comida':'cena';h+='<button class="card" data-act="logmenu" data-i="'+i+'" data-slot="'+slot+'"><span class="em">'+r.e+'</span><span><span class="t">Comí: '+esc(r.n)+'</span><br><span class="meta">'+MSLOT[slot]+' del menú · +'+Math.round(r.kc*S.mserv)+' kcal</span></span></button>';});
+      h+='</div>';
+    }else h+='<p class="note">No hay menú para este día. Puedes añadir una receta o algo a mano.</p>';
+    h+='<p style="margin-top:10px"><button class="btn" data-act="madd">'+(S.madd?'Cerrar':'➕ Otra receta o algo a mano')+'</button></p>';
+    if(S.madd){
+      h+='<div class="form"><label>Receta <select id="m-rec"><option value="">— elegir —</option>'+R.map((r,i)=>'<option value="'+i+'">'+esc(r.e+' '+r.n)+'</option>').join('')+'</select></label>'+
+        '<button class="btn main" data-act="logrecipe">Añadir esa receta</button><hr style="border:0;border-top:1px solid var(--line);width:100%">'+
+        '<label>O escribe lo que has comido<input class="field" id="m-name" placeholder="Ej. Bocadillo, fruta, café con leche" maxlength="80" style="margin:0"></label>'+
+        '<div class="row"><input class="field" id="m-kcal" type="number" inputmode="numeric" min="0" max="5000" placeholder="kcal" style="width:48%;margin:0"><input class="field" id="m-prot" type="number" inputmode="numeric" min="0" max="400" placeholder="Proteína g" style="width:48%;margin:0"></div>'+
+        '<div class="row"><input class="field" id="m-carb" type="number" inputmode="numeric" min="0" max="800" placeholder="Hidratos g" style="width:48%;margin:0"><input class="field" id="m-fat" type="number" inputmode="numeric" min="0" max="400" placeholder="Grasas g" style="width:48%;margin:0"></div>'+
+        '<div class="row"><select id="m-slot"><option value="otro">Otro</option><option value="comida">Comida</option><option value="cena">Cena</option></select><button class="btn main" data-act="logmanual">Añadir</button></div></div>';
+    }
+  }
+  // Semana (7 días hasta la fecha elegida)
+  const from=addDays(date,-6);
+  h+='<h2>Últimos 7 días</h2><div class="panel"><p class="meta" style="margin:0 0 6px">Del '+dayLabel(from)+' al '+dayLabel(date)+'. Media por día registrado.</p>'+
+    S.members.map(x=>{
+      const t=sumLog(x.user_id,from,date),n=new Set(S.log.filter(e=>e.user_id===x.user_id&&e.day>=from&&e.day<=date).map(e=>e.day)).size;
+      const a=k=>n?Math.round(t[k]/n):0;
+      return '<div style="margin-top:10px"><b>'+esc(x.display_name||'?')+'</b> <span class="meta">('+n+' '+(n===1?'día':'días')+' con registro)</span><div class="meta">Total: '+t.kcal+' kcal · '+t.protein+' g prot. · '+t.carbs+' g hid. · '+t.fat+' g gras.<br>Media/día: <b style="color:var(--ink)">'+a('kcal')+' kcal</b> · '+a('protein')+' g prot. · '+a('carbs')+' g hid. · '+a('fat')+' g gras.</div></div>';
+    }).join('')+'</div>';
+  $('s-mac').innerHTML=h;
+}
 function renderSet(){
   let h='<div class="panel"><b>Casa compartida</b><p class="note" style="margin:6px 0">Dile a tu hermana que cree su cuenta y se una con este código:</p><div class="row"><span class="code">'+esc(S.hh.invite_code)+'</span><button class="btn small" data-act="sharecode">Compartir</button></div>'+
     '<p class="meta" style="margin-top:8px">Miembros: '+S.members.map(m=>esc(m.display_name||'?')).join(', ')+'</p></div>';
@@ -389,7 +466,10 @@ function renderSet(){
     h+='<p class="note" style="margin:6px 0">Cada día recibes en este dispositivo el menú de hoy.</p><div class="row"><label>Hora: <select id="hour" class="field" style="width:auto;margin:0">'+Array.from({length:24},(_,i)=>'<option value="'+i+'"'+(i===S.push.hour?' selected':'')+'>'+String(i).padStart(2,'0')+':00</option>').join('')+'</select></label>'+
       (S.push.on?'<button class="btn danger" data-act="pushoff">Desactivar</button>':'<button class="btn main" data-act="pushon">Activar avisos</button>')+'</div>';
   }
-  h+='</div><div class="panel"><b>Cuenta</b><p class="meta" style="margin:6px 0">'+esc(S.user.email)+'</p><button class="btn" data-act="logout">Cerrar sesión</button></div>';
+  h+='</div>';
+  const me=S.members.find(x=>x.user_id===S.user.id)||{};
+  h+='<div class="panel"><b>🎯 Mis objetivos diarios</b><p class="note" style="margin:6px 0">Opcionales. Solo sirven para las barras de la pestaña Macros.</p><div class="row"><input class="field" id="g-kcal" type="number" inputmode="numeric" placeholder="kcal" value="'+(me.kcal_goal||'')+'" style="width:48%;margin:0"><input class="field" id="g-prot" type="number" inputmode="numeric" placeholder="Proteína g" value="'+(me.protein_goal||'')+'" style="width:48%;margin:0"></div><p style="margin-top:10px"><button class="btn" data-act="savegoals">Guardar objetivos</button></p></div>';
+  h+='<div class="panel"><b>Cuenta</b><p class="meta" style="margin:6px 0">'+esc(S.user.email)+'</p><button class="btn" data-act="logout">Cerrar sesión</button></div>';
   $('s-set').innerHTML=h;
 }
 function renderSheet(){
@@ -438,6 +518,25 @@ const A={
   closesheet:(d,e)=>{if(d.bg&&e.target!==e.currentTarget)return;S.sheet=null;render();},
   serv:d=>{S.serv=+d.v;render();},
   other:()=>{const p=candidates(R[S.sheet].m,S.sheet);if(p.length){S.sheet=p[Math.floor(Math.random()*p.length)];render();}},
+  mday:d=>{const t=addDays(S.mdate||isoToday(),+d.v);if(t>isoToday()&&+d.v>0)return;S.mdate=t;S.madd=false;render();},
+  muser:d=>{S.muser=d.id;S.madd=false;render();},
+  mserv:d=>{S.mserv=+d.v;render();},
+  madd:()=>{S.madd=!S.madd;render();},
+  logmenu:d=>{const r=R[+d.i],m=macrosOf(r),k=S.mserv;logMeal({slot:d.slot,name:r.n,servings:k,kcal:Math.round(m.kcal*k),protein:Math.round(m.protein*k),carbs:Math.round(m.carbs*k),fat:Math.round(m.fat*k)});},
+  logrecipe:()=>{const v=$('m-rec').value;if(v==='')return;const r=R[+v],m=macrosOf(r),k=S.mserv;logMeal({slot:r.m==='d'?'otro':'comida',name:r.n,servings:k,kcal:Math.round(m.kcal*k),protein:Math.round(m.protein*k),carbs:Math.round(m.carbs*k),fat:Math.round(m.fat*k)});},
+  logmanual:()=>{
+    const name=$('m-name').value.trim().slice(0,80);if(!name){toast('Escribe qué has comido');return;}
+    const n=id=>Math.max(0,Math.round(+$(id).value||0));
+    logMeal({slot:$('m-slot').value,name,servings:1,kcal:Math.min(5000,n('m-kcal')),protein:Math.min(400,n('m-prot')),carbs:Math.min(800,n('m-carb')),fat:Math.min(400,n('m-fat'))});
+  },
+  dellog:async d=>{await sb.from('meal_log').delete().eq('id',d.id);S.log=S.log.filter(e=>e.id!==d.id);render();},
+  savegoals:async()=>{
+    const k=Math.round(+$('g-kcal').value)||null,p=Math.round(+$('g-prot').value)||null;
+    const {error}=await sb.from('household_members').update({kcal_goal:k,protein_goal:p}).eq('household_id',S.hh.id).eq('user_id',S.user.id);
+    if(error){toast('No se pudo guardar: '+error.message);return;}
+    const me=S.members.find(x=>x.user_id===S.user.id);if(me){me.kcal_goal=k;me.protein_goal=p;}
+    toast('Objetivos guardados');render();
+  },
   pk:d=>{S.pk=d.v;render();},
   sk:d=>{S.shopKind=d.v;render();},
   gen:async d=>{await generate(S.pk);},
