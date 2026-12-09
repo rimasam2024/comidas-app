@@ -499,3 +499,51 @@ export const macrosOf=r=>{
   const carbs=Math.max(0,Math.round((r.kc-4*r.pr-9*fat)/4));
   return {kcal:r.kc,protein:r.pr,carbs,fat};
 };
+
+// ---------- Metadatos derivados: alérgenos, tipo, precio, temporada, tupper ----------
+export const ALG_LABELS={gluten:'Gluten',lacteos:'Lácteos',huevo:'Huevo',frutossecos:'Frutos secos y cacahuete',pescado:'Pescado',marisco:'Marisco y moluscos',soja:'Soja'};
+const ALG_OF={
+ gluten:['pasta','pan','tortillas','cuscus','fideos','gnocchi','harina','panrallado','avena','tortitas'],
+ lacteos:['queso','quesofresco','yogur','leche','mozzarella'],
+ huevo:['huevos'],
+ frutossecos:['cacahuete','nueces'],
+ pescado:['atun','sardinas','caballa','salmon','merluza','bacalao'],
+ marisco:['gambas','mejillones','calamares'],
+ soja:['soja','tofu','edamame','soja_tex']
+};
+const ALG_BY_ING={};
+Object.keys(ALG_OF).forEach(a=>ALG_OF[a].forEach(i=>{(ALG_BY_ING[i]=ALG_BY_ING[i]||[]).push(a);}));
+// {has:[alérgenos de ingredientes imprescindibles], may:[alérgenos solo en opcionales]}
+export const allergensOf=r=>{
+  const has=new Set(),may=new Set();
+  (r.req||[]).forEach(i=>(ALG_BY_ING[i]||[]).forEach(a=>has.add(a)));
+  (r.opt||[]).forEach(i=>(ALG_BY_ING[i]||[]).forEach(a=>{if(!has.has(a))may.add(a);}));
+  return {has:[...has],may:[...may]};
+};
+const MEAT=['pollo','ternera','cerdo','carne','albondigas','salchichas','pavo','costillas','jamon','chorizo'];
+const FISH=['atun','sardinas','caballa','salmon','merluza','bacalao','gambas','mejillones','calamares'];
+const LEG=['garbanzos','lentejas','alubias','soja_tex','hummus','tofu','edamame'];
+export const TYPE_LABELS={carne:'🥩 Carne',pescado:'🐟 Pescado',legumbre:'🫘 Legumbres',huevo:'🥚 Huevo',vegetariano:'🥦 Vegetal'};
+export const typeOf=r=>{
+  const q=r.req||[];
+  if(q.some(i=>MEAT.includes(i)))return 'carne';
+  if(q.some(i=>FISH.includes(i)))return 'pescado';
+  if(q.some(i=>LEG.includes(i)))return 'legumbre';
+  if(q.includes('huevos'))return 'huevo';
+  return 'vegetariano';
+};
+const PRICEY=['salmon','gambas','ternera','cerdo','bacalao','mejillones','calamares','costillas','quinoa','nueces','aguacate','mozzarella','chorizo'];
+export const isCheap=r=>!(r.req||[]).some(i=>PRICEY.includes(i));
+// Meses (1-12) de temporada de los productos frescos
+const SEASON={calabacin:[6,7,8,9,10],berenjena:[6,7,8,9,10],tomatef:[6,7,8,9],pimiento:[6,7,8,9,10],pepino:[6,7,8,9],
+ boniato:[10,11,12,1,2,3],lechuga:[3,4,5,6,7,8,9,10],naranja:[11,12,1,2,3],manzana:[9,10,11,12,1,2,3],limon:[11,12,1,2,3,4,5,6],
+ acelgas:[10,11,12,1,2,3,4,5],esparragos:[3,4,5,6]};
+// 'in': todos sus ingredientes de temporada están en temporada · 'out': alguno fuera · '': sin ingredientes de temporada
+export const seasonOf=(r,month)=>{
+  const ids=(r.req||[]).filter(i=>SEASON[i]);
+  if(!ids.length)return '';
+  return ids.every(i=>SEASON[i].includes(month))?'in':'out';
+};
+const TUP_YES=/crema|sopa|potaje|lentejas|garbanzos|alubias|curry|chili|estofado|boloñesa|arroz|pasta|macarrones|cuscús|quinoa|albóndigas|pisto|noodles|tallarines|fideos|bowl|ñoquis|salteado|burrito|guiso|al horno|horno|merluza a la gallega|espaguetis|carbonara/i;
+const TUP_NO=/ensalada|wrap|tostada|tortilla|quesadilla|sándwich|revuelto|hamburguesa|empanado|plancha|gratinado|fajitas|tacos|huevos rotos|salmorejo|pizza|shakshuka|carpaccio/i;
+export const tupperOk=r=>r.m==='c'&&TUP_YES.test(r.n)&&!TUP_NO.test(r.n);
