@@ -2,6 +2,7 @@ import {createClient} from './supabase.js';
 import {GORDER,GROUPS,ILIST,TT,TN,R,macrosOf,ALG_LABELS,allergensOf,TYPE_LABELS,typeOf,isCheap,seasonOf,tupperOk} from './recipes.js';
 import {SUPABASE_URL,SUPABASE_KEY,VAPID_PUBLIC} from './config.js';
 import {suggestGoals,avgReadings,tapeIndices} from './body.js';
+import {BF_GROUPS,BF_ITEMS,bfTotals,bfName,cleanItems,bfEmpty} from './breakfast.js';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,autoRefreshToken:true}});
 const $=id=>document.getElementById(id);
@@ -19,7 +20,7 @@ const S={
   tab:'ing',mom:'c',f:{r:0,p:0,s:0,f:0,tm:0,b:0,sea:0,tup:0,ty:[]},fmore:false,tpls:[],more:false,adding:false,
   pk:'week',shopKind:'week',
   serv:1,q:'',sheet:null,
-  log:[],mdate:null,muser:null,mserv:1,madd:false,
+  log:[],bf:null,presets:[],mdate:null,muser:null,mserv:1,madd:false,
   favs:[],crecipes:[],ed:null,
   cooked:[],leftovers:[],body:[],badd:false,leftadd:false,modal:null,swap:null,
   push:{supported:false,on:false,hour:19},
@@ -119,7 +120,7 @@ async function loadHousehold(){
 }
 async function loadAll(){
   const id=S.hh.id;
-  const [p,pl,mem,lg,cr,ck,lf,bd]=await Promise.all([
+  const [p,pl,mem,lg,cr,ck,lf,bd,bp]=await Promise.all([
     sb.from('pantry').select('have,custom,favorites').eq('household_id',id).maybeSingle(),
     sb.from('meal_plans').select('*').eq('household_id',id).order('start_date',{ascending:false}),
     sb.from('household_members').select('user_id,display_name,kcal_goal,protein_goal').eq('household_id',id),
@@ -127,12 +128,13 @@ async function loadAll(){
     sb.from('custom_recipes').select('*').eq('household_id',id).order('created_at',{ascending:true}),
     sb.from('cooked_log').select('*').eq('household_id',id).order('created_at',{ascending:false}).limit(500),
     sb.from('leftovers').select('*').eq('household_id',id).order('expires_on',{ascending:true}),
-    sb.from('body_metrics').select('*').eq('household_id',id).order('day',{ascending:false}).order('created_at',{ascending:false}).limit(500)
+    sb.from('body_metrics').select('*').eq('household_id',id).order('day',{ascending:false}).order('created_at',{ascending:false}).limit(500),
+    sb.from('breakfast_presets').select('*').eq('household_id',id).order('created_at',{ascending:true})
   ]);
   if(p.data){S.have=p.data.have||[];S.custom=p.data.custom||[];S.favs=p.data.favorites||[];}
   S.crecipes=cr.data||[];
   S.cooked=ck.data||[];
-  S.leftovers=lf.data||[];S.body=bd.data||[];
+  S.leftovers=lf.data||[];S.body=bd.data||[];S.presets=bp.data||[];
   rebuildIM();
   S.plans={week:null,month:null};
   (pl.data||[]).forEach(r=>{if(!S.plans[r.kind])S.plans[r.kind]=r;});
@@ -599,7 +601,7 @@ function renderShop(){
 }
 
 // ---------- Macros ----------
-const MSLOT={comida:'Comida',cena:'Cena',otro:'Otro'};
+const MSLOT={desayuno:'Desayuno',comida:'Comida',cena:'Cena',otro:'Otro'};
 const memberName=id=>{const m=S.members.find(x=>x.user_id===id);return m?(m.display_name||'?'):'?';};
 const sumLog=(uid,from,to)=>S.log.filter(e=>e.user_id===uid&&e.day>=from&&e.day<=to).reduce((a,e)=>({kcal:a.kcal+e.kcal,protein:a.protein+e.protein,carbs:a.carbs+e.carbs,fat:a.fat+e.fat}),{kcal:0,protein:0,carbs:0,fat:0});
 function menuFor(date){
@@ -655,8 +657,24 @@ function renderBody(uid){
   const g=last?suggestGoals(last):null;if(g&&g.bmr){h+='<div class="tip">Metabolismo en reposo ≈ '+Math.round(g.bmr)+' kcal ('+esc(g.method)+') · Gasto diario ≈ '+Math.round(g.tdee)+' kcal</div>'+g.options.map(o=>'<div class="row"><span style="flex:1">'+o.name+': '+o.kcal+' kcal · '+(o.protein==null?'—':o.protein)+' g proteína</span><button class="btn small" data-act="usegoal" data-kcal="'+o.kcal+'" data-protein="'+(o.protein||20)+'">Usar como objetivo</button></div>').join('')+'<p class="meta">Orientativo, no sustituye a un profesional sanitario.</p>';}else h+='<p class="note">Para estimar objetivos, añade el metabolismo en reposo o peso y porcentaje de grasa; como alternativa, peso, altura, edad y sexo.</p>';
   return h+'</div>';
 }
+function lastBreakfast(uid,date){return S.log.filter(e=>e.user_id===uid&&e.slot==='desayuno'&&e.day<date).sort((a,b)=>b.day.localeCompare(a.day)||String(b.created_at).localeCompare(String(a.created_at)))[0];}
+function breakfastPanel(uid,date){
+  const mine=S.presets.filter(p=>p.user_id===uid),last=lastBreakfast(uid,date);
+  let h='<div class="panel"><b>☕ Desayuno</b><p class="note" style="margin:6px 0">Cada uno lo monta a su manera: marca lo que has tomado.</p>';
+  if(mine.length)h+='<div class="meta" style="margin:8px 0 4px">Mis habituales:</div><div class="cards">'+mine.map(p=>{const t=bfTotals(p.items);return '<div class="card"><button class="ghost" style="flex:1;text-align:left" data-act="bfpreset" data-id="'+p.id+'"><span class="t">☕ '+esc(p.name)+'</span><br><span class="meta">'+esc(bfName(p.items).slice(12))+' · '+t.kcal+' kcal · '+t.protein+' g prot.</span></button><button class="ghost" aria-label="Quitar habitual" data-act="bfdelpreset" data-id="'+p.id+'">🗑️</button></div>';}).join('')+'</div>';
+  if(last)h+='<p style="margin:8px 0 0"><button class="btn small" data-act="bfrepeat" data-id="'+last.id+'">🔁 Repetir el último ('+esc(dayLabel(last.day))+') · '+last.kcal+' kcal</button></p>';
+  h+='<p style="margin:8px 0 0"><button class="btn" data-act="bfopen">'+(S.bf?'Cerrar':'➕ Montar mi desayuno')+'</button></p>';
+  if(S.bf){
+    const it=S.bf.items,t=bfTotals(it);
+    h+='<div class="form">'+BF_GROUPS.map((g,gi)=>'<div class="meta" style="margin:8px 0 2px">'+g[1]+' '+g[0]+'</div>'+BF_ITEMS.filter(x=>x[3]===gi).map(x=>'<div class="row" style="justify-content:space-between;margin:3px 0"><span>'+esc(x[1])+' <span class="meta">('+esc(x[2])+')</span></span><span class="row"><button class="btn small" aria-label="Quitar '+esc(x[1])+'" data-act="bfsub" data-id="'+x[0]+'">−</button><b style="min-width:24px;text-align:center">'+(it[x[0]]||0)+'</b><button class="btn small" aria-label="Añadir '+esc(x[1])+'" data-act="bfadd" data-id="'+x[0]+'">+</button></span></div>').join('')).join('')+
+      '<div class="macro">'+(bfEmpty(it)?'Aún no has marcado nada':t.kcal+' kcal · '+t.protein+' g prot. · '+t.carbs+' g hid. · '+t.fat+' g gras.')+'</div>'+
+      '<input class="field" id="bf-name" maxlength="40" placeholder="Nombre para guardarlo como habitual" style="margin:0" value="'+esc(S.bf.name||'')+'">'+
+      '<div class="row"><button class="btn main" data-act="bflog">Registrar desayuno</button><button class="btn" data-act="bfsave">Guardar como habitual</button></div></div>';
+  }
+  return h+'<p class="meta" style="margin:8px 0 0">Valores medios aproximados.</p></div>';
+}
 function renderMac(){
-  if(arguments[0]&&(S.madd||S.badd)&&document.activeElement&&$('s-mac').contains(document.activeElement)&&document.activeElement.tagName!=='BUTTON')return;
+  if(arguments[0]&&(S.madd||S.badd||S.bf)&&document.activeElement&&$('s-mac').contains(document.activeElement)&&document.activeElement.tagName!=='BUTTON')return;
   const date=S.mdate||isoToday(),uid=S.muser||S.user.id,mine=uid===S.user.id;
   const m=S.members.find(x=>x.user_id===uid)||{};
   const tot=sumLog(uid,date,date);
@@ -672,9 +690,10 @@ function renderMac(){
   const entries=S.log.filter(e=>e.user_id===uid&&e.day===date);
   if(mine&&m.protein_goal)h+=proteinAssistant(uid,date,tot,m.protein_goal);
   h+='<h2>Lo registrado</h2>';
-  h+=entries.length?'<div class="cards">'+entries.map(e=>'<div class="card"><span class="em">'+(e.slot==='cena'?'🌙':e.slot==='comida'?'🍽️':'🍎')+'</span><span style="flex:1"><span class="t">'+esc(e.name)+'</span><br><span class="meta">'+MSLOT[e.slot]+(e.servings!==1?' · ×'+String(e.servings).replace('.',','):'')+' · '+e.kcal+' kcal · '+e.protein+' g prot. · '+e.carbs+' hid. · '+e.fat+' gras.</span></span>'+(mine?'<button class="ghost" aria-label="Borrar" data-act="dellog" data-id="'+e.id+'">🗑️</button>':'')+'</div>').join('')+'</div>':'<div class="empty">Nada registrado este día.</div>';
+  h+=entries.length?'<div class="cards">'+entries.map(e=>'<div class="card"><span class="em">'+(e.slot==='cena'?'🌙':e.slot==='comida'?'🍽️':e.slot==='desayuno'?'☕':'🍎')+'</span><span style="flex:1"><span class="t">'+esc(e.name)+'</span><br><span class="meta">'+MSLOT[e.slot]+(e.servings!==1?' · ×'+String(e.servings).replace('.',','):'')+' · '+e.kcal+' kcal · '+e.protein+' g prot. · '+e.carbs+' hid. · '+e.fat+' gras.</span></span>'+(mine?'<button class="ghost" aria-label="Borrar" data-act="dellog" data-id="'+e.id+'">🗑️</button>':'')+'</div>').join('')+'</div>':'<div class="empty">Nada registrado este día.</div>';
   if(mine){
     const menu=menuFor(date);
+    h+=breakfastPanel(uid,date);
     h+='<h2>Añadir</h2><div class="row" style="margin-bottom:8px"><span class="meta">Ración:</span><div class="seg" role="group">'+[0.5,1,1.5,2].map(k=>'<button aria-pressed="'+(S.mserv===k)+'" data-act="mserv" data-v="'+k+'">'+fmtNum(k)+'</button>').join('')+'</div></div>';
     if(menu){
       h+='<div class="cards">';
@@ -690,7 +709,7 @@ function renderMac(){
         '<label>O escribe lo que has comido<input class="field" id="m-name" placeholder="Ej. Bocadillo, fruta, café con leche" maxlength="80" style="margin:0"></label>'+
         '<div class="row"><input class="field" id="m-kcal" type="number" inputmode="numeric" min="0" max="5000" placeholder="kcal" style="width:48%;margin:0"><input class="field" id="m-prot" type="number" inputmode="numeric" min="0" max="400" placeholder="Proteína g" style="width:48%;margin:0"></div>'+
         '<div class="row"><input class="field" id="m-carb" type="number" inputmode="numeric" min="0" max="800" placeholder="Hidratos g" style="width:48%;margin:0"><input class="field" id="m-fat" type="number" inputmode="numeric" min="0" max="400" placeholder="Grasas g" style="width:48%;margin:0"></div>'+
-        '<div class="row"><select id="m-slot"><option value="otro">Otro</option><option value="comida">Comida</option><option value="cena">Cena</option></select><button class="btn main" data-act="logmanual">Añadir</button></div></div>';
+        '<div class="row"><select id="m-slot"><option value="otro">Otro</option><option value="desayuno">Desayuno</option><option value="comida">Comida</option><option value="cena">Cena</option></select><button class="btn main" data-act="logmanual">Añadir</button></div></div>';
     }
   }
   // Semana (7 días hasta la fecha elegida)
@@ -993,6 +1012,14 @@ const A={
     if(error){toast('No se pudo guardar: '+error.message);return;}
     S.hh.allergens=cur;render();
   },
+  bfopen:()=>{S.bf=S.bf?null:{items:{},name:''};render();},
+  bfadd:d=>{const n=$('bf-name');if(n)S.bf.name=n.value;S.bf.items=cleanItems(Object.assign({},S.bf.items,{[d.id]:(S.bf.items[d.id]||0)+1}));render();},
+  bfsub:d=>{const n=$('bf-name');if(n)S.bf.name=n.value;const it=Object.assign({},S.bf.items),v=(it[d.id]||0)-1;if(v>0)it[d.id]=v;else delete it[d.id];S.bf.items=it;render();},
+  bflog:async()=>{const it=cleanItems(S.bf&&S.bf.items);if(bfEmpty(it)){toast('Marca algo del desayuno');return;}const t=bfTotals(it);if(await logMeal({slot:'desayuno',name:bfName(it),servings:1,kcal:t.kcal,protein:t.protein,carbs:t.carbs,fat:t.fat}))S.bf=null,render();},
+  bfsave:async()=>{const it=cleanItems(S.bf&&S.bf.items);if(bfEmpty(it)){toast('Marca algo del desayuno');return;}const name=($('bf-name').value.trim()||bfName(it).slice(12)).slice(0,40);const {data,error}=await sb.from('breakfast_presets').insert({household_id:S.hh.id,user_id:S.user.id,name,items:it}).select().single();if(error){toast('No se pudo guardar: '+error.message);return;}S.presets.push(data);S.bf.name='';render();toast('Guardado como habitual');},
+  bfpreset:async d=>{const p=S.presets.find(x=>x.id===d.id);if(!p)return;const it=cleanItems(p.items),t=bfTotals(it);await logMeal({slot:'desayuno',name:bfName(it),servings:1,kcal:t.kcal,protein:t.protein,carbs:t.carbs,fat:t.fat});},
+  bfdelpreset:async d=>{const {error}=await sb.from('breakfast_presets').delete().eq('id',d.id);if(error){toast('No se pudo borrar: '+error.message);return;}S.presets=S.presets.filter(x=>x.id!==d.id);render();},
+  bfrepeat:async d=>{const e=S.log.find(x=>x.id===d.id);if(!e)return;await logMeal({slot:'desayuno',name:e.name,servings:1,kcal:e.kcal,protein:e.protein,carbs:e.carbs,fat:e.fat});},
   logsnack:d=>{const x=SNACKS[+d.i],k=1;logMeal({slot:'otro',name:x.n,servings:k,kcal:x.kc,protein:x.p,carbs:x.c,fat:x.f});},
   savetpl:async()=>{
     const days=planDays(S.pk);if(!days)return;
