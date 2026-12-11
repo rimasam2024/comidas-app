@@ -3,6 +3,7 @@ import {GORDER,GROUPS,ILIST,TT,TN,R,macrosOf,ALG_LABELS,allergensOf,TYPE_LABELS,
 import {SUPABASE_URL,SUPABASE_KEY,VAPID_PUBLIC} from './config.js';
 import {suggestGoals,avgReadings,tapeIndices} from './body.js';
 import {BF_GROUPS,BF_ITEMS,bfTotals,bfName,cleanItems,bfEmpty} from './breakfast.js';
+import {thawPlan} from './thaw.js';
 
 const sb=createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:true,autoRefreshToken:true}});
 const $=id=>document.getElementById(id);
@@ -142,6 +143,8 @@ async function loadAll(){
   S.log=lg.data||[];
   if(!S.mdate)S.mdate=isoToday();
   if(!S.muser)S.muser=S.user.id;
+  // Menús guardados antes del aviso de descongelar: se completan para que lo vea el push.
+  ['week','month'].forEach(k=>{const p=S.plans[k],d=planDays(k);if(p&&d&&!p.plan.thaw)persistPlan(k,d,planMeta(k));});
 }
 let chan=null;
 function subscribeRealtime(){
@@ -202,7 +205,9 @@ const defPeople=()=>Math.min(4,Math.max(1,S.members.length||2));
 const planMeta=kind=>{const p=S.plans[kind],pl=(p&&p.plan)||{};return {locks:new Set(Array.isArray(pl.locks)?pl.locks:[]),people:(pl.people&&typeof pl.people==='object')?Object.assign({},pl.people):{},cook:(pl.cook&&typeof pl.cook==='object')?Object.assign({},pl.cook):{},left:(pl.left&&typeof pl.left==='object')?Object.assign({},pl.left):{}};};
 const peopleAt=(kind,d,s)=>{const v=+planMeta(kind).people[d+','+s];return v>=1&&v<=4?v:defPeople();};
 const servingsAt=(kind,d,s)=>{const m=planMeta(kind),key=d+','+s;return peopleAt(kind,d,s)+Object.entries(m.left).filter(([,v])=>v&&v.k==='extra'&&v.from===key).reduce((n,[k])=>{const [a,b]=k.split(',').map(Number);return n+peopleAt(kind,a,b);},0);};
-const planJSON=(days,meta)=>({days:days.map(r=>r.map(i=>i==null?'':R[i].n)),locks:[...meta.locks],people:meta.people,cook:meta.cook||{},left:meta.left||{}});
+const planJSON=(days,meta)=>{const left=meta.left||{};return {days:days.map(r=>r.map(i=>i==null?'':R[i].n)),locks:[...meta.locks],people:meta.people,cook:meta.cook||{},left,thaw:thawPlan(days,R,(d,s)=>!!left[d+','+s])};};
+// Lo que hay que sacar hoy del congelador para mañana (o null).
+function thawTomorrow(kind){const days=planDays(kind),p=S.plans[kind];if(!days)return null;const d=diffDays(p.start_date,addDays(isoToday(),1)),left=planMeta(kind).left;if(d<0||d>=days.length)return null;const t=thawPlan([days[d]],R,(_,s)=>!!left[d+','+s])[0];return t&&t.length?t:null;}
 function pool(type){
   const base=R.map((r,i)=>i).filter(i=>R[i].m===type&&pass(R[i]));
   const need=type==='d'?3:6;
@@ -561,7 +566,8 @@ function renderPlan(){
   h+='<div class="row" style="margin:12px 0"><button class="btn main" data-act="gen">'+(days?'🔄 Generar otro':'✨ Generar '+(kind==='week'?'la semana':'el mes'))+'</button>'+
      (days?'<button class="btn" data-act="copyplan">📋 Copiar</button><button class="btn" data-act="wa">💬 WhatsApp</button><button class="btn" data-act="gotoshop">🛒 Lista de la compra</button>'+(S.members.length>1?'<button class="btn" data-act="autocook">👨‍🍳 Repartir turnos de cocina</button>':'')+'<button class="btn" data-act="savetpl">💾 Guardar como plantilla</button>':'')+'<button class="btn" data-act="tplopen">📑 Plantillas</button></div><div id="copybox"></div>'+(days?'<p class="note">🔒 mantiene una comida al generar otro menú · 👥 personas que comen (ajusta las raciones) · ⭐ se prefieren las favoritas.</p>':'');
   if(!days){h+='<div class="empty">Pulsa el botón y preparo comida y cena para '+(kind==='week'?'7':'28')+' días, compartido con tu hermana.</div>';$('s-plan').innerHTML=h;return;}
-  const today=isoToday(),meta=planMeta(kind);
+  const today=isoToday(),meta=planMeta(kind),thaw=thawTomorrow(kind);
+  if(thaw)h+='<div class="tip">🧊 <b>Saca hoy del congelador</b> para mañana: '+thaw.map(esc).join('; ')+'.</div>';
   if(S.swap)h+='<div class="tip" style="position:sticky;top:64px;z-index:4">↔️ Toca la comida con la que quieres intercambiar <b>'+esc(R[days[S.swap.d][S.swap.s]]?R[days[S.swap.d][S.swap.s]].n:'')+'</b>. <button class="btn small" data-act="swapcancel">Cancelar</button></div>';
   days.forEach((row,d)=>{
     const date=addDays(p.start_date,d);
