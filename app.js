@@ -729,7 +729,8 @@ function renderMac(){
   $('s-mac').innerHTML=h;
 }
 function renderSet(){
-  let h='<div class="panel"><b>Casa compartida</b><p class="note" style="margin:6px 0">Dile a tu hermana que cree su cuenta y se una con este código:</p><div class="row"><span class="code">'+esc(S.hh.invite_code)+'</span><button class="btn small" data-act="sharecode">Compartir</button></div>'+
+  let h='<div class="panel"><b>🎨 Tema</b><div class="themes">'+THEMES.map(t=>'<button class="theme" aria-pressed="'+(curTheme()===t[0])+'" data-act="theme" data-v="'+t[0]+'"><i style="background:'+t[2]+';--sw2:'+t[3]+'"></i>'+t[1]+'</button>').join('')+'</div></div>'+
+    '<div class="panel"><b>Casa compartida</b><p class="note" style="margin:6px 0">Dile a tu hermana que cree su cuenta y se una con este código:</p><div class="row"><span class="code">'+esc(S.hh.invite_code)+'</span><button class="btn small" data-act="sharecode">Compartir</button></div>'+
     '<p class="meta" style="margin-top:8px">Miembros: '+S.members.map(m=>esc(m.display_name||'?')).join(', ')+'</p></div>';
   h+='<div class="panel"><b>🔔 Avisos del menú</b>';
   const ios=/iphone|ipad/i.test(navigator.userAgent),standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
@@ -1060,6 +1061,7 @@ const A={
     try{await navigator.clipboard.writeText(t);toast('Copiado');}
     catch(_){box.innerHTML='<textarea class="field" style="min-height:140px" readonly>'+esc(t)+'</textarea>';box.firstChild.select();}
   },
+  theme:d=>{setTheme(d.v);render();},
   sharecode:async()=>{
     const msg='Únete a nuestra casa en la app de comidas con el código: '+S.hh.invite_code;
     if(navigator.share){try{await navigator.share({text:msg});return;}catch(_){}}
