@@ -28,6 +28,20 @@ const S={
   screen:'loading',authMode:'in',authErr:'',busy:false
 };
 const IM={};
+// [id, etiqueta, color 1, color 2]
+const THEMES=[
+  ['auto','🌓 Auto','#f5f1e8','#1b1916'],
+  ['light','☀️ Claro','#f5f1e8','#d2452e'],
+  ['dark','🌙 Oscuro','#1b1916','#e8573f'],
+  ['black','⚫ Negro','#000000','#e8573f'],
+  ['forest','🌲 Bosque','#0f1a14','#f0875a'],
+  ['ocean','🌊 Océano','#0e1622','#ff7a59']
+];
+function curTheme(){try{return localStorage.getItem('qch-theme')||'auto';}catch(_){return 'auto';}}
+function setTheme(v){
+  try{localStorage.setItem('qch-theme',v);}catch(_){}
+  if(v==='auto')delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=v;
+}
 const SAFE=/^[A-Za-z0-9_-]{1,40}$/;
 function cleanData(){
   S.have=(Array.isArray(S.have)?S.have:[]).filter(x=>typeof x==='string'&&SAFE.test(x));
