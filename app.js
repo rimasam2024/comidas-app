@@ -1146,9 +1146,9 @@ window.addEventListener('popstate',()=>{
   if(ovIgnore){ovIgnore=false;return;}
   if(!ovPushed)return;
   ovPushed=false;
-  if(S.ed){S.ed=null;renderEditor();}
+  if(S.ed){animClose('editroot',()=>{S.ed=null;renderEditor();});}
   else if(S.modal)A.modalclose();
-  else if(S.sheet!=null){S.sheet=null;render();}
+  else if(S.sheet!=null){A.closesheet({});}
   if(ovOpen()){history.pushState({ov:1},'');ovPushed=true;}
 });
 ['sheetroot','modalroot','editroot'].forEach(id=>{const n=$(id);if(n)new MutationObserver(ovSync).observe(n,{childList:true});});
@@ -1166,7 +1166,7 @@ document.addEventListener('change',async e=>{
     if(error)toast('No se pudo guardar: '+error.message);else{S.hh.shop_day=v;syncShopSummary();toast(v===null?'Recordatorio desactivado':'Recordatorio guardado');}
   }
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(S.modal)A.modalclose();else if(S.sheet!=null){S.sheet=null;render();}}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(S.modal)A.modalclose();else if(S.sheet!=null){A.closesheet({});}}});
 document.addEventListener('submit',async e=>{
   if(e.target.id!=='authform')return;
   e.preventDefault();
