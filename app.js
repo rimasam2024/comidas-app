@@ -30,10 +30,10 @@ const S={
 const IM={};
 // [id, etiqueta, color 1, color 2]
 const THEMES=[
-  ['auto','🌓 Auto','#f5f1e8','#1b1916'],
-  ['light','☀️ Claro','#f5f1e8','#d2452e'],
-  ['dark','🌙 Oscuro','#1b1916','#e8573f'],
-  ['black','⚫ Negro','#000000','#e8573f'],
+  ['auto','🌓 Auto','#eceee3','#0e1613'],
+  ['light','☀️ Claro','#eceee3','#f2b51a'],
+  ['dark','🌙 Oscuro','#0e1613','#f5c23a'],
+  ['black','⚫ Negro','#000000','#f5c23a'],
   ['forest','🌲 Bosque','#0f1a14','#f0875a'],
   ['ocean','🌊 Océano','#0e1622','#ff7a59']
 ];
@@ -449,11 +449,11 @@ async function setHour(h){
 // ---------- Render ----------
 function render(soft){
   const app=$('app');
-  if(S.screen==='loading'){app.innerHTML='<header><h1>🍳 ¿Qué como hoy?</h1><p class="sub">Cargando…</p></header>';return;}
+  if(S.screen==='loading'){app.innerHTML='<header><h1><span class="logo">🍳</span>¿Qué como hoy?</h1><p class="sub">Cargando…</p></header>';return;}
   if(S.screen==='auth'){renderAuth(app);return;}
   if(S.screen==='household'){renderHousehold(app);return;}
   if(!app.dataset.main){
-    app.innerHTML='<header><h1>🍳 ¿Qué como hoy?</h1><p class="sub" id="who"></p></header>'+
+    app.innerHTML='<header><h1><span class="logo">🍳</span>¿Qué como hoy?</h1><p class="sub" id="who"></p></header>'+
      '<nav><div class="tabs" role="tablist">'+
      [['ing','🧺','Despensa'],['ideas','💡','Ideas'],['plan','📅','Menú'],['shop','🛒','Compra'],['mac','📊','Macros'],['set','⚙️','Ajustes']].map(t=>'<button class="tab" role="tab" id="t-'+t[0]+'" data-act="tab" data-v="'+t[0]+'">'+t[1]+'<br>'+t[2]+'</button>').join('')+
      '</div></nav><main>'+['ing','ideas','plan','shop','mac','set'].map(x=>'<section id="s-'+x+'" hidden></section>').join('')+'</main><div id="sheetroot"></div><div id="editroot"></div><div id="modalroot"></div>';
@@ -467,7 +467,7 @@ function render(soft){
 function renderAuth(app){
   app.dataset.main='';
   const up=S.authMode==='up';
-  app.innerHTML='<header><h1>🍳 ¿Qué como hoy?</h1><p class="sub">Entra para compartir la despensa y el menú con tu hermana.</p></header>'+
+  app.innerHTML='<header><h1><span class="logo">🍳</span>¿Qué como hoy?</h1><p class="sub">Entra para compartir la despensa y el menú con tu hermana.</p></header>'+
    '<main class="center"><div class="seg" style="margin-bottom:14px"><button data-act="authmode" data-v="in" aria-pressed="'+!up+'">Entrar</button><button data-act="authmode" data-v="up" aria-pressed="'+up+'">Crear cuenta</button></div>'+
    '<form id="authform">'+(up?'<input class="field" id="a-name" placeholder="Tu nombre" autocomplete="name" required>':'')+
    '<input class="field" id="a-mail" type="email" placeholder="Correo electrónico" autocomplete="email" required>'+
@@ -477,7 +477,7 @@ function renderAuth(app){
 }
 function renderHousehold(app){
   app.dataset.main='';
-  app.innerHTML='<header><h1>🏠 Vuestra casa</h1><p class="sub">Una de las dos crea la casa y la otra se une con el código.</p></header><main class="center">'+
+  app.innerHTML='<header><h1><span class="logo">🏠</span>Vuestra casa</h1><p class="sub">Una de las dos crea la casa y la otra se une con el código.</p></header><main class="center">'+
    '<div class="panel"><h2 style="margin-top:0">Crear una casa nueva</h2><input class="field" id="h-name" placeholder="Nombre (ej. Casa de Sami y…)" value="Nuestra casa"><button class="btn main" data-act="createhh">Crear</button></div>'+
    '<div class="panel"><h2 style="margin-top:0">Unirme con un código</h2><input class="field" id="h-code" placeholder="Código de invitación" autocapitalize="none"><button class="btn main" data-act="joinhh">Unirme</button></div>'+
    '<p class="err" id="h-err">'+esc(S.authErr)+'</p><button class="btn small" data-act="logout">Cerrar sesión</button></main>';
