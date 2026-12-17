@@ -47,6 +47,13 @@ const ACCENTS=[
   ['lima','Lima','#9acd32']
 ];
 function curAccent(){try{return localStorage.getItem('qch-accent')||'';}catch(_){return '';}}
+function syncThemeColor(){
+  try{const c=getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+  let m=document.querySelector('meta[name=theme-color]');if(!m){m=document.createElement('meta');m.name='theme-color';document.head.appendChild(m);}
+  if(c)m.content=c;}catch(_){}
+}
+window.matchMedia&&window.matchMedia('(prefers-color-scheme:dark)').addEventListener('change',syncThemeColor);
+setTimeout(syncThemeColor,0);
 function setAccent(v){
   try{if(v)localStorage.setItem('qch-accent',v);else localStorage.removeItem('qch-accent');}catch(_){}
   if(v)document.documentElement.dataset.accent=v;else delete document.documentElement.dataset.accent;
@@ -55,6 +62,7 @@ function curTheme(){try{return localStorage.getItem('qch-theme')||'auto';}catch(
 function setTheme(v){
   try{localStorage.setItem('qch-theme',v);}catch(_){}
   if(v==='auto')delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=v;
+  syncThemeColor();
 }
 const SAFE=/^[A-Za-z0-9_-]{1,40}$/;
 function cleanData(){
@@ -981,7 +989,7 @@ const A={
   edtoggle:d=>{const k=S.ed.req.indexOf(d.id);k>=0?S.ed.req.splice(k,1):S.ed.req.push(d.id);renderEdChips();},
   saverec:saveRecipe,
 
-  closesheet:(d,e)=>{if(d.bg&&e.target!==e.currentTarget)return;S.sheet=null;render();},
+  closesheet:(d,e,t)=>{if(d.bg&&e.target!==t)return;S.sheet=null;render();},
   serv:d=>{S.serv=+d.v;render();},
   other:()=>{const p=candidates(R[S.sheet].m,S.sheet);if(p.length){S.sheet=p[Math.floor(Math.random()*p.length)];render();}},
   mday:d=>{const t=addDays(S.mdate||isoToday(),+d.v);if(t>isoToday()&&+d.v>0)return;S.mdate=t;S.madd=false;render();},
@@ -1023,7 +1031,7 @@ const A={
   leftcount:d=>{S.modal.left=+d.v;renderModal();},
   leftplace:d=>{S.modal.place=d.v;renderModal();},
   cookdone:async()=>{const r=R[S.modal.i],m=S.modal;if(await saveCooked(r.n,m.rating)){if(m.left){const x=await addLeftover(r.n,m.left,m.place);if(x)toast('Guardado · 🥡 '+fmtNum(m.left)+' raciones de sobras');}else toast('Guardado en el historial');A.modalclose();}},
-  modalclose:(d,e)=>{if(d&&d.bg&&e&&e.target!==e.currentTarget)return;if(S.modal&&S.modal.type==='tape'&&Object.values(S.modal.r||{}).some(v=>Array.isArray(v)?v.some(Boolean):!!v)&&!confirm('¿Cerrar y descartar la medición?'))return;if(S.modal&&S.modal.type==='cook')unlockScreen();S.modal=null;renderModal();render(true);},
+  modalclose:(d,e,t)=>{if(d&&d.bg&&e&&e.target!==t)return;if(S.modal&&S.modal.type==='tape'&&Object.values(S.modal.r||{}).some(v=>Array.isArray(v)?v.some(Boolean):!!v)&&!confirm('¿Cerrar y descartar la medición?'))return;if(S.modal&&S.modal.type==='cook')unlockScreen();S.modal=null;renderModal();render(true);},
   hist:()=>{S.modal={type:'hist'};renderModal();},
   delcooked:async d=>{await sb.from('cooked_log').delete().eq('id',d.id);S.cooked=S.cooked.filter(c=>c.id!==d.id);renderModal();render(true);},
   slotopen:d=>{S.modal={type:'slot',d:+d.d,s:+d.s};renderModal();},
@@ -1115,8 +1123,27 @@ const A={
 const displayName=()=>(S.user&&S.user.user_metadata&&S.user.user_metadata.name)||(S.user&&S.user.email?S.user.email.split('@')[0]:'');
 document.addEventListener('click',e=>{
   const t=e.target.closest('[data-act]');if(!t)return;
-  const f=A[t.dataset.act];if(f){e.preventDefault();f(t.dataset,e);}
+  const f=A[t.dataset.act];if(f){e.preventDefault();f(t.dataset,e,t);}
 });
+// ---------- Botón atrás: cierra la ventana abierta en vez de salir de la app ----------
+let ovPushed=false,ovIgnore=false;
+const ovOpen=()=>['sheetroot','modalroot','editroot'].some(id=>{const n=$(id);return n&&n.firstChild;});
+function ovSync(){
+  const o=ovOpen();
+  if(o&&!ovPushed){history.pushState({ov:1},'');ovPushed=true;}
+  else if(!o&&ovPushed){ovPushed=false;ovIgnore=true;history.back();}
+}
+window.addEventListener('popstate',()=>{
+  if(ovIgnore){ovIgnore=false;return;}
+  if(!ovPushed)return;
+  ovPushed=false;
+  if(S.ed){S.ed=null;renderEditor();}
+  else if(S.modal)A.modalclose();
+  else if(S.sheet!=null){S.sheet=null;render();}
+  if(ovOpen()){history.pushState({ov:1},'');ovPushed=true;}
+});
+['sheetroot','modalroot','editroot'].forEach(id=>{const n=$(id);if(n)new MutationObserver(ovSync).observe(n,{childList:true});});
+new MutationObserver(()=>{['sheetroot','modalroot','editroot'].forEach(id=>{const n=$(id);if(n&&!n._ov){n._ov=1;new MutationObserver(ovSync).observe(n,{childList:true});}});ovSync();}).observe(document.getElementById('app'),{childList:true,subtree:true});
 document.addEventListener('input',e=>{
   if(S.modal&&S.modal.type==='tape'&&e.target.classList.contains('tape-read')){const s=GUIDE.sites[S.modal.step-1],ix=+e.target.dataset.n,vals=S.modal.r[s[2]]||['','',''];vals[ix]=e.target.value.replace(',','.');S.modal.r[s[2]]=vals;const a=avgReadings(vals),value=$('tape-value');if(value)value.textContent='Valor: '+(a.value==null?'—':String(a.value).replace('.',',')+' cm');if(a.needThird&&!document.querySelector('.tape-read[data-n="2"]')){const wrap=e.target.closest('.row');wrap.insertAdjacentHTML('beforeend','<label style="flex:1">3.ª toma<input class="field tape-read" data-n="2" inputmode="decimal"></label>');}return;}
   if(e.target.id==='ch-q'&&S.modal&&S.modal.type==='choose'){S.modal.q=e.target.value;renderChooseList();return;}
