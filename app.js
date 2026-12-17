@@ -47,10 +47,19 @@ const ACCENTS=[
   ['lima','Lima','#9acd32']
 ];
 function curAccent(){try{return localStorage.getItem('qch-accent')||'';}catch(_){return '';}}
+function animClose(rootId,fn){
+  const o=document.querySelector('#'+rootId+' .overlay');
+  if(!o||o.classList.contains('closing')){fn();return;}
+  o.classList.add('closing');
+  o.style.animation='none';o.style.transition='opacity .2s ease';
+  const sh=o.querySelector('.sheet');if(sh){sh.style.animation='none';sh.style.transition='transform .2s ease,opacity .2s ease';}
+  void o.offsetWidth;o.style.opacity='0';if(sh){sh.style.transform='translateY(40px)';sh.style.opacity='0';}
+  setTimeout(fn,210);
+}
 function syncThemeColor(){
   try{const c=getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
   let m=document.querySelector('meta[name=theme-color]');if(!m){m=document.createElement('meta');m.name='theme-color';document.head.appendChild(m);}
-  if(c)m.content=c;}catch(_){}
+  if(c)m.setAttribute('content',c);}catch(_){}
 }
 window.matchMedia&&window.matchMedia('(prefers-color-scheme:dark)').addEventListener('change',syncThemeColor);
 setTimeout(syncThemeColor,0);
@@ -989,7 +998,7 @@ const A={
   edtoggle:d=>{const k=S.ed.req.indexOf(d.id);k>=0?S.ed.req.splice(k,1):S.ed.req.push(d.id);renderEdChips();},
   saverec:saveRecipe,
 
-  closesheet:(d,e,t)=>{if(d.bg&&e.target!==t)return;S.sheet=null;render();},
+  closesheet:(d,e,t)=>{if(d.bg&&e.target!==t)return;animClose('sheetroot',()=>{S.sheet=null;render();});},
   serv:d=>{S.serv=+d.v;render();},
   other:()=>{const p=candidates(R[S.sheet].m,S.sheet);if(p.length){S.sheet=p[Math.floor(Math.random()*p.length)];render();}},
   mday:d=>{const t=addDays(S.mdate||isoToday(),+d.v);if(t>isoToday()&&+d.v>0)return;S.mdate=t;S.madd=false;render();},
@@ -1031,7 +1040,7 @@ const A={
   leftcount:d=>{S.modal.left=+d.v;renderModal();},
   leftplace:d=>{S.modal.place=d.v;renderModal();},
   cookdone:async()=>{const r=R[S.modal.i],m=S.modal;if(await saveCooked(r.n,m.rating)){if(m.left){const x=await addLeftover(r.n,m.left,m.place);if(x)toast('Guardado · 🥡 '+fmtNum(m.left)+' raciones de sobras');}else toast('Guardado en el historial');A.modalclose();}},
-  modalclose:(d,e,t)=>{if(d&&d.bg&&e&&e.target!==t)return;if(S.modal&&S.modal.type==='tape'&&Object.values(S.modal.r||{}).some(v=>Array.isArray(v)?v.some(Boolean):!!v)&&!confirm('¿Cerrar y descartar la medición?'))return;if(S.modal&&S.modal.type==='cook')unlockScreen();S.modal=null;renderModal();render(true);},
+  modalclose:(d,e,t)=>{if(d&&d.bg&&e&&e.target!==t)return;if(S.modal&&S.modal.type==='tape'&&Object.values(S.modal.r||{}).some(v=>Array.isArray(v)?v.some(Boolean):!!v)&&!confirm('¿Cerrar y descartar la medición?'))return;if(S.modal&&S.modal.type==='cook')unlockScreen();animClose('modalroot',()=>{S.modal=null;renderModal();render(true);});},
   hist:()=>{S.modal={type:'hist'};renderModal();},
   delcooked:async d=>{await sb.from('cooked_log').delete().eq('id',d.id);S.cooked=S.cooked.filter(c=>c.id!==d.id);renderModal();render(true);},
   slotopen:d=>{S.modal={type:'slot',d:+d.d,s:+d.s};renderModal();},
