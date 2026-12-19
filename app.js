@@ -253,6 +253,33 @@ let wl=null;
 async function lockScreen(){try{if('wakeLock' in navigator)wl=await navigator.wakeLock.request('screen');}catch(_){}}
 function unlockScreen(){try{if(wl)wl.release();}catch(_){}wl=null;}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&S.modal&&S.modal.type==='cook')lockScreen();});
+// ---------- Temporizador del modo cocina ----------
+function stepSeconds(txt){
+  const m=/(\d+(?:[.,]\d+)?)(?:\s*(?:-|–|a|o|y)\s*(\d+(?:[.,]\d+)?))?\s*(horas?|h\b|minutos?|mins?\b|segundos?|seg\b)/i.exec(String(txt));
+  if(!m)return 0;
+  const v=parseFloat((m[2]||m[1]).replace(',','.')),u=m[3].toLowerCase();
+  const sec=Math.round(v*(u[0]==='h'?3600:u[0]==='m'?60:1));
+  return sec>=5&&sec<=21600?sec:0;
+}
+const fmtTime=t=>{const s=Math.max(0,Math.ceil(t));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(x).padStart(2,'0');};
+let tmI=null;
+function beep(){
+  try{const c=new (window.AudioContext||window.webkitAudioContext)();[0,0.35,0.7].forEach(t=>{const o=c.createOscillator(),g=c.createGain();o.frequency.value=880;o.connect(g);g.connect(c.destination);g.gain.setValueAtTime(0.2,c.currentTime+t);o.start(c.currentTime+t);o.stop(c.currentTime+t+0.2);});}catch(_){}
+  try{navigator.vibrate&&navigator.vibrate([300,150,300,150,300]);}catch(_){}
+}
+function stopTimer(){clearInterval(tmI);tmI=null;S.timer=null;if(S.modal&&S.modal.type==='cook')renderModal();}
+function startTimer(sec,label){
+  if(!(sec>0))return;
+  clearInterval(tmI);
+  S.timer={end:Date.now()+sec*1000,label:label||''};
+  tmI=setInterval(()=>{
+    if(!S.timer){clearInterval(tmI);return;}
+    const left=(S.timer.end-Date.now())/1000,el=$('tm');
+    if(left<=0){const l=S.timer.label;clearInterval(tmI);tmI=null;S.timer=null;beep();toast('⏱ ¡Tiempo!'+(l?' '+l:''));if(S.modal&&S.modal.type==='cook')renderModal();return;}
+    if(el)el.textContent=fmtTime(left);
+  },500);
+  if(S.modal&&S.modal.type==='cook')renderModal();
+}
 async function saveCooked(name,rating){
   const {error}=await sb.from('cooked_log').insert({household_id:S.hh.id,user_id:S.user.id,recipe:name,day:isoToday(),rating:rating||null});
   if(error){toast('No se pudo guardar: '+error.message);return false;}
@@ -263,10 +290,10 @@ async function saveCooked(name,rating){
 // ---------- Planificador ----------
 const planDays=kind=>{const p=S.plans[kind];return p&&p.plan&&Array.isArray(p.plan.days)?p.plan.days.map(d=>(d.length===3?d.slice(1):d).map(n=>{const i=byName(n);return i<0?null:i;})):null;};
 const defPeople=()=>Math.min(4,Math.max(1,S.members.length||2));
-const planMeta=kind=>{const p=S.plans[kind],pl=(p&&p.plan)||{};return {locks:new Set(Array.isArray(pl.locks)?pl.locks:[]),people:(pl.people&&typeof pl.people==='object')?Object.assign({},pl.people):{},cook:(pl.cook&&typeof pl.cook==='object')?Object.assign({},pl.cook):{},left:(pl.left&&typeof pl.left==='object')?Object.assign({},pl.left):{}};};
+const planMeta=kind=>{const p=S.plans[kind],pl=(p&&p.plan)||{};return {locks:new Set(Array.isArray(pl.locks)?pl.locks:[]),people:(pl.people&&typeof pl.people==='object')?Object.assign({},pl.people):{},cook:(pl.cook&&typeof pl.cook==='object')?Object.assign({},pl.cook):{},left:(pl.left&&typeof pl.left==='object')?Object.assign({},pl.left):{},extras:Array.isArray(pl.extras)?pl.extras.filter(x=>x&&typeof x.t==='string').slice(0,60):[]};};
 const peopleAt=(kind,d,s)=>{const v=+planMeta(kind).people[d+','+s];return v>=1&&v<=4?v:defPeople();};
 const servingsAt=(kind,d,s)=>{const m=planMeta(kind),key=d+','+s;return peopleAt(kind,d,s)+Object.entries(m.left).filter(([,v])=>v&&v.k==='extra'&&v.from===key).reduce((n,[k])=>{const [a,b]=k.split(',').map(Number);return n+peopleAt(kind,a,b);},0);};
-const planJSON=(days,meta)=>{const left=meta.left||{};return {days:days.map(r=>r.map(i=>i==null?'':R[i].n)),locks:[...meta.locks],people:meta.people,cook:meta.cook||{},left,thaw:thawPlan(days,R,(d,s)=>!!left[d+','+s])};};
+const planJSON=(days,meta)=>{const left=meta.left||{};return {extras:meta.extras||[],days:days.map(r=>r.map(i=>i==null?'':R[i].n)),locks:[...meta.locks],people:meta.people,cook:meta.cook||{},left,thaw:thawPlan(days,R,(d,s)=>!!left[d+','+s])};};
 // Lo que hay que sacar hoy del congelador para mañana (o null).
 function thawTomorrow(kind){const days=planDays(kind),p=S.plans[kind];if(!days)return null;const d=diffDays(p.start_date,addDays(isoToday(),1)),left=planMeta(kind).left;if(d<0||d>=days.length)return null;const t=thawPlan([days[d]],R,(_,s)=>!!left[d+','+s])[0];return t&&t.length?t:null;}
 function pool(type){
@@ -285,8 +312,9 @@ function pick(type,used,avoid,recent){
 }
 async function savePlan(kind,start,days,checked,meta){
   const id=S.hh.id;
+  meta=Object.assign({locks:new Set(),people:{},cook:{},left:{}},meta||{},{extras:planMeta(kind).extras});
   await sb.from('meal_plans').delete().eq('household_id',id).eq('kind',kind);
-  const row={household_id:id,kind,start_date:start,plan:planJSON(days,meta||{locks:new Set(),people:{},cook:{},left:{}}),checked:checked||[],created_by:S.user.id};
+  const row={household_id:id,kind,start_date:start,plan:planJSON(days,meta),checked:checked||[],created_by:S.user.id};
   const {data,error}=await sb.from('meal_plans').insert(row).select().single();
   if(error){toast('Error: '+error.message);return;}
   S.plans[kind]=data;
@@ -398,7 +426,7 @@ function syncShopSummary(){
     if(!S.hh)return;
     const kind=S.plans.week?'week':(S.plans.month?'month':null);
     let items=[];
-    if(kind){const ch=new Set(S.plans[kind].checked||[]),c=shopping(kind);items=Object.keys(c).filter(x=>!isTok(x)&&!ch.has(x)).map(nm);}
+    if(kind){const ch=new Set(S.plans[kind].checked||[]),c=shopping(kind);items=Object.keys(c).filter(x=>!isTok(x)&&!ch.has(x)).map(nm).concat(planMeta(kind).extras.filter(x=>!x.d).map(x=>x.t));}
     const sum={count:items.length,names:items.slice(0,8)};
     if(JSON.stringify(sum)===JSON.stringify(S.hh.shop_summary))return;
     S.hh.shop_summary=sum;
@@ -412,6 +440,14 @@ function shopping(kind){
 }
 const dayKcal=(days,d)=>days[d].reduce((a,i)=>a+(i==null?0:R[i].kc),0);
 const dayProt=(days,d)=>days[d].reduce((a,i)=>a+(i==null?0:R[i].pr),0);
+async function saveExtras(extras){
+  const p=S.plans[S.shopKind];if(!p)return;
+  p.plan=Object.assign({},p.plan,{extras});
+  render(true);
+  const {error}=await sb.from('meal_plans').update({plan:p.plan,updated_at:new Date().toISOString()}).eq('id',p.id);
+  if(error)toast('No se pudo guardar: '+error.message);
+  syncShopSummary();
+}
 async function toggleChecked(id){
   const p=S.plans[S.shopKind];if(!p)return;
   const c=new Set(p.checked||[]);c.has(id)?c.delete(id):c.add(id);
@@ -432,7 +468,8 @@ function planText(kind){
   const L=[kind==='week'?'Menú de la semana':'Menú del mes'];
   const left=planMeta(kind).left;days.forEach((row,d)=>{L.push('');L.push(dayLabel(addDays(p.start_date,d))+':');row.forEach((i,s)=>{const v=left[d+','+s];L.push('- '+SLOTS[s]+': '+(i==null?'-':R[i].n+(v&&v.k==='sobra'?' (sobras)':v&&v.k==='extra'?' (cocinado de más)':'')));});});
   const c=shopping(kind),k=Object.keys(c);
-  if(k.length){L.push('');L.push('Lista de la compra:');k.forEach(x=>L.push('- '+nm(x)+' (x'+c[x]+')'));}
+  const ex=planMeta(kind).extras.filter(x=>!x.d);
+  if(k.length||ex.length){L.push('');L.push('Lista de la compra:');k.forEach(x=>L.push('- '+nm(x)+' (x'+c[x]+')'));ex.forEach(x=>L.push('- '+x.t));}
   return L.join('\n');
 }
 
@@ -675,6 +712,12 @@ function renderShop(){
     });
     if([...checked].some(x=>k.includes(x)))h+='<p style="margin-top:16px"><button class="btn main" data-act="tostock">✅ Pasar lo comprado a la despensa</button></p>';
   }else h+='<div class="empty">No te falta nada 🎉</div>';
+  const ex=planMeta(kind).extras;
+  h+='<h2>➕ Otras cosas</h2><div class="row"><input class="field" id="xi" placeholder="Ej. papel de cocina, leche…" maxlength="60" autocomplete="off" style="margin:0"><button class="btn main" data-act="addextra" type="button">Añadir</button></div>';
+  if(ex.length){
+    h+='<div class="shop" style="margin-top:10px">'+ex.map((x,i)=>'<span class="chip" style="gap:6px"><button class="ghost" style="all:unset;cursor:pointer" aria-pressed="'+!!x.d+'" data-act="xcheck" data-i="'+i+'">'+(x.d?'<s>'+esc(x.t)+'</s>':esc(x.t))+'</button><button class="ghost" aria-label="Quitar" data-act="xdel" data-i="'+i+'" style="width:auto;padding:0 4px">✕</button></span>').join('')+'</div>';
+    if(ex.some(x=>x.d))h+='<p style="margin-top:10px"><button class="btn small" data-act="xclear">Quitar las compradas</button></p>';
+  }
   $('s-shop').innerHTML=h;
 }
 
@@ -863,7 +906,9 @@ function renderModal(){
         '<div class="row" style="justify-content:center"><button class="btn main" data-act="cookdone">✅ Guardar en el historial</button><button class="btn" data-act="modalclose">Salir sin guardar</button></div>';
     }else{
       body='<div class="meta" style="font-size:15px">Paso '+(m.step+1)+' de '+n+'</div><div style="height:6px;background:var(--chip);border-radius:99px;margin:6px 0 18px"><div style="height:100%;width:'+Math.round((m.step+1)/n*100)+'%;background:var(--accent);border-radius:99px"></div></div>'+
-        '<p style="font-size:24px;line-height:1.4;margin:0 0 22px">'+esc(r.s[m.step])+'</p>'+
+        (S.timer?'<div class="tip" style="font-size:20px">⏱ <b id="tm">'+fmtTime((S.timer.end-Date.now())/1000)+'</b> <button class="btn small" data-act="timerstop">Parar</button></div>':'')+
+        '<p style="font-size:24px;line-height:1.4;margin:0 0 '+(stepSeconds(r.s[m.step])&&!S.timer?'12':'22')+'px">'+esc(r.s[m.step])+'</p>'+
+        (stepSeconds(r.s[m.step])&&!S.timer?'<p style="margin:0 0 22px"><button class="btn" data-act="timer" data-s="'+stepSeconds(r.s[m.step])+'" data-l="'+esc(r.n)+'">⏱ Temporizador '+fmtTime(stepSeconds(r.s[m.step]))+'</button></p>':'')+
         '<div class="row" style="gap:10px"><button class="btn" style="flex:1;min-height:56px" data-act="cookprev"'+(m.step===0?' disabled style="opacity:.4;flex:1;min-height:56px"':'')+'>◀ Anterior</button><button class="btn main" style="flex:2;min-height:56px" data-act="cooknext">'+(m.step===n-1?'¡Listo! ✅':'Siguiente ▶')+'</button></div>'+
         '<p style="margin-top:20px"><button class="btn small" data-act="cooking">'+(m.ing?'Ocultar ingredientes':'🧺 Ver ingredientes')+'</button></p>'+
         (m.ing?'<ul class="q">'+r.q.map(it=>'<li>'+esc(fmtQ(it,m.serv))+'</li>').join('')+'</ul>':'');
@@ -1069,6 +1114,12 @@ const A={
   delrec:async d=>{const r=R[+d.i];if(!r||!r.custom)return;if(!confirm('¿Borrar «'+r.n+'»?'))return;await sb.from('custom_recipes').delete().eq('id',r.rid);S.crecipes=S.crecipes.filter(x=>x.id!==r.rid);S.sheet=null;buildRecipes();render();},
   closeed:()=>{S.ed=null;renderEditor();},
   impurl:importRecipeUrl,
+  addextra:()=>{const t=String(($('xi')||{}).value||'').trim().slice(0,60);if(!t)return;const ex=planMeta(S.shopKind).extras;if(ex.some(x=>norm(x.t)===norm(t)&&!x.d)){toast('Ya está en la lista');return;}saveExtras(ex.concat([{t,d:0}]));},
+  xcheck:d=>{const ex=planMeta(S.shopKind).extras;if(!ex[+d.i])return;ex[+d.i]={t:ex[+d.i].t,d:ex[+d.i].d?0:1};saveExtras(ex);},
+  xdel:d=>{const ex=planMeta(S.shopKind).extras;ex.splice(+d.i,1);saveExtras(ex);},
+  xclear:()=>saveExtras(planMeta(S.shopKind).extras.filter(x=>!x.d)),
+  timer:d=>startTimer(+d.s,d.l),
+  timerstop:()=>stopTimer(),
   exprec:exportRecipes,
   impfile:()=>$('impf').click(),
   edtoggle:d=>{const k=S.ed.req.indexOf(d.id);k>=0?S.ed.req.splice(k,1):S.ed.req.push(d.id);renderEdChips();},
