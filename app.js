@@ -486,7 +486,7 @@ function render(soft){
   if(!app.dataset.main){
     app.innerHTML='<header><h1><span class="logo">🍳</span>¿Qué como hoy?</h1><p class="sub" id="who"></p></header>'+
      '<nav><div class="tabs" role="tablist">'+
-     [['ing','🧺','Despensa'],['ideas','💡','Ideas'],['plan','📅','Menú'],['shop','🛒','Compra'],['mac','📊','Macros'],['set','⚙️','Ajustes']].map(t=>'<button class="tab" role="tab" id="t-'+t[0]+'" data-act="tab" data-v="'+t[0]+'">'+t[1]+'<br>'+t[2]+'</button>').join('')+
+     [['ing','🧺','Despensa'],['ideas','💡','Ideas'],['plan','📅','Menú'],['shop','🛒','Compra'],['mac','📊','Macros'],['set','⚙️','Ajustes']].map(t=>'<button class="tab" role="tab" id="t-'+t[0]+'" data-act="tab" data-v="'+t[0]+'"><span class="ti" aria-hidden="true">'+t[1]+'</span><span>'+t[2]+'</span></button>').join('')+
      '</div></nav><main>'+['ing','ideas','plan','shop','mac','set'].map(x=>'<section id="s-'+x+'" hidden></section>').join('')+'</main><div id="sheetroot"></div><div id="editroot"></div><div id="modalroot"></div>';
     app.dataset.main='1';
   }
